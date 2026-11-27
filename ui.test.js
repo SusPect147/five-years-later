@@ -506,6 +506,28 @@ console.log('\n=== Соревнование и таблица лидеров ===
     var labels = byClass(appNode, 'lvl-label');
     ok('в меню пять уровней', labels.length === 5, 'найдено ' + labels.length);
     ok('уровень выбирается ползунком', byClass(appNode, 'lvl-track').length === 1);
+
+    // Новичку «Адская жизнь» и соревнование закрыты: нужны две партии
+    // на уровнях 1–3 с выполненными условиями сценария.
+    var KEY = 'fin-sim-progress-v1';
+    var saved = JSON.parse(storageData[KEY] || '{}');
+    saved.runs = saved.runs || [];
+    var passed = saved.runs.filter(function (r) { return (r.level || 1) < 4 && r.goal === true; }).length;
+    if (passed < 2) {
+      ok('без проверочных партий соревнование закрыто', labels[4]._cls.indexOf('locked') !== -1);
+      click(labels[4]); flush();
+      ok('закрытый уровень не выбирается', byClass(appNode, 'scenario-card').length !== 1);
+      for (var r = passed; r < 2; r++) {
+        saved.runs.push({ scenarioId: 'test-pass-' + r, level: 1, goal: true, grade: 'A', netWorth: 0, score: 90, at: 0 });
+      }
+      storageData[KEY] = JSON.stringify(saved);
+      appNode.innerHTML = '';
+      appNode.children = [];
+      run('ui.js');
+      flush(700);
+      labels = byClass(appNode, 'lvl-label');
+    }
+    ok('после двух проверочных партий соревнование открыто', labels[4]._cls.indexOf('locked') === -1);
     click(labels[4]); flush();
     var cards = byClass(appNode, 'scenario-card');
     ok('в соревновании один сценарий', cards.length === 1, 'найдено ' + cards.length);

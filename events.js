@@ -3385,6 +3385,128 @@
     ]
   });
 
+  /* ================================================================
+     ЖИЗНЬ: работа, образование, жильё, машина, дорога
+
+     Эти события меняют профиль игрока (state.life), а через него —
+     доход, расходы и силы. Образование ставит потолок должности:
+     без диплома руководителем не возьмут, и это видно по событиям.
+     ================================================================ */
+
+  function L(s) { return s.life || { job: 'Специалист', jobLevel: 2, edu: 'Колледж', eduRank: 1, home: 'Съёмная квартира', car: null, commute: 50, commute0: 50 }; }
+  function rub(s, base) { return String(Math.round(sum(s, base))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'; }
+  function nextJob(s, E) { var l = L(s); return E.JOB_LADDER[Math.min(E.JOB_LADDER.length - 1, l.jobLevel + 1)]; }
+
+  ev('life-courses', {
+    kind: 'opportunity', tags: ['life', 'career', 'income', 'save', 'easy', 'mid', 'hard'], concept: 'opportunity',
+    shortTitle: 'Курсы', title: 'Курсы повышения квалификации',
+    text: function (s) {
+      var l = L(s);
+      return 'Полгода вечерних занятий по вашей профессии и сертификат в конце. Сейчас у вас: ' + l.edu.toLowerCase() +
+        '. Чем выше образование, тем выше должность, на которую вас готовы взять.';
+    },
+    choices: [
+      { id: 'paid', label: 'Записаться на платный курс', sub: '{48000} ₽ и полгода вечеров',
+        needs: function (s) { return L(s).eduRank < 3; },
+        apply: function (s, a) { a.spend(s, sum(s, 48000), 'Курсы повышения квалификации', 'fun'); a.energy(s, -10); a.life(s, { study: 1 }); a.mood(s, 3, -1); } },
+      { id: 'self', label: 'Учиться самому по бесплатным материалам', sub: 'Бесплатно, но сертификат не гарантирован',
+        apply: function (s, a) { a.energy(s, -12); a.gamble(s, 'life-self-study', [
+          { p: .45, label: 'Хватило упорства: сертификат получен', good: true, effect: function (s, a) { a.life(s, { study: 1 }); a.mood(s, 6, 2); } },
+          { p: .55, label: 'Бросили на середине', bad: true, effect: function (s, a) { a.mood(s, -3, 0); } }
+        ]); } },
+      { id: 'skip', label: 'Не сейчас', sub: 'Вечера остаются свободными',
+        apply: function (s, a) { a.energy(s, 4); a.mood(s, 1, 2); } }
+    ]
+  });
+
+  ev('life-promotion', {
+    kind: 'opportunity', tags: ['life', 'career', 'income', 'easy', 'mid', 'hard'], concept: 'optionality',
+    requires: function (s, E) { var l = L(s); return s.month >= 6 && l.jobLevel < E.jobCap(l.eduRank) && l.jobLevel < E.JOB_LADDER.length - 1; },
+    shortTitle: 'Повышение', title: 'Предлагают повышение',
+    text: function (s, E) { return 'Освободилась должность «' + nextJob(s, E) + '». Сейчас вы — ' + L(s).job.toLowerCase() + '. Денег больше, свободного времени меньше.'; },
+    choices: [
+      { id: 'take', label: 'Согласиться на повышение', sub: '+{14000} ₽/мес, больше ответственности',
+        apply: function (s, a) { a.incomeDelta(s, sum(s, 14000)); a.life(s, { promote: 1 }); a.energy(s, -6); a.mood(s, 2, 1); } },
+      { id: 'decline', label: 'Остаться на своём месте', sub: 'Спокойнее, но рост откладывается',
+        apply: function (s, a) { a.mood(s, 3, 2); a.energy(s, 3); } }
+    ]
+  });
+
+  ev('life-promo-closed', {
+    kind: 'opportunity', tags: ['life', 'career', 'income', 'mid', 'hard'], concept: 'opportunity',
+    requires: function (s, E) { var l = L(s); return s.month >= 6 && l.eduRank < 3 && l.jobLevel >= E.jobCap(l.eduRank); },
+    shortTitle: 'Нужен диплом', title: 'Выше не берут без образования',
+    text: function (s) { return 'На должность выше вас рассматривали, но взяли человека с более сильным образованием. Ваше: ' + L(s).edu.toLowerCase() + '. Компания готова оплатить часть обучения, если вы останетесь ещё на два года.'; },
+    choices: [
+      { id: 'study', label: 'Учиться за полцены', sub: '{36000} ₽, вечера и выходные',
+        apply: function (s, a) { a.spend(s, sum(s, 36000), 'Обучение с компанией', 'fun'); a.energy(s, -14); a.life(s, { study: 1 }); a.mood(s, 2, -2); } },
+      { id: 'stay', label: 'Пока не учиться', sub: 'Потолок должности остаётся',
+        apply: function (s, a) { a.mood(s, -2, 1); } }
+    ]
+  });
+
+  ev('life-job-far', {
+    kind: 'offer', tags: ['life', 'career', 'income', 'housing', 'easy', 'mid', 'hard'], concept: 'energy',
+    shortTitle: 'Работа дальше', title: 'Зовут на работу на другом конце города',
+    text: function (s) { var l = L(s); return 'Зарплата заметно выше, но дорога станет длиннее: сейчас ' + l.commute + ' мин в одну сторону, будет ' + (l.commute + (l.car ? 20 : 40)) + '. ' + (l.car ? 'На машине это терпимо.' : 'Без машины это два часа в день в транспорте.'); },
+    choices: [
+      { id: 'take', label: 'Перейти', sub: '+{9000} ₽/мес, дольше дорога',
+        apply: function (s, a) { var l = L(s); a.incomeDelta(s, sum(s, 9000)); a.life(s, { commute: l.commute + (l.car ? 20 : 40) }); a.mood(s, 2, -2); } },
+      { id: 'remote', label: 'Попросить два дня из дома', sub: '+{4000} ₽/мес, если согласятся',
+        apply: function (s, a) { a.gamble(s, 'life-job-far-remote', [
+          { p: .55, label: 'Согласились на гибрид', good: true, effect: function (s, a) { a.incomeDelta(s, sum(s, 4000)); a.life(s, { commute: L(s).commute + 10 }); a.mood(s, 3, 1); } },
+          { p: .45, label: 'Гибрид не дали, остались на месте', effect: function (s, a) { a.mood(s, -1, 0); } }
+        ]); } },
+      { id: 'stay', label: 'Остаться', sub: 'Дорога и доход прежние',
+        apply: function (s, a) { a.mood(s, 1, 1); } }
+    ]
+  });
+
+  ev('life-car', {
+    kind: 'offer', tags: ['life', 'bigbuy', 'credit', 'energy', 'easy', 'mid', 'hard'], concept: 'depreciation',
+    requires: function (s) { var l = L(s); return !l.car && l.commute >= 40; },
+    shortTitle: 'Машина', title: 'Купить машину, чтобы быстрее ездить на работу?',
+    text: function (s) { return 'Дорога сейчас занимает ' + L(s).commute + ' мин в одну сторону. На подержанной машине — примерно на 25 минут быстрее. Но у машины есть бензин, страховка и ремонт: около ' + rub(s, 7000) + ' в месяц сверху.'; },
+    choices: [
+      { id: 'cash', label: 'Купить подержанную за наличные', sub: '{260000} ₽ сразу, +{7000} ₽/мес на содержание',
+        needs: function (s) { return s.cash >= sum(s, 260000); },
+        apply: function (s, a) { a.spend(s, sum(s, 260000), 'Подержанная машина', 'fun'); a.mandatoryDelta(s, sum(s, 7000)); a.life(s, { car: 'Подержанная машина', commute: L(s).commute - 25 }); a.mood(s, 4, 4); } },
+      { id: 'credit', label: 'Купить в кредит на 3 года', sub: 'Автокредит 19%, +{7000} ₽/мес на содержание', concept: 'annuity',
+        apply: function (s, a) { a.addDebt(s, { id: 'car-' + s.month, label: 'Автокредит', principal: sum(s, 260000), annualRate: .19, months: 36 }); a.mandatoryDelta(s, sum(s, 7000)); a.life(s, { car: 'Машина в кредит', commute: L(s).commute - 25 }); a.mood(s, 2, 4); } },
+      { id: 'no', label: 'Ездить как раньше', sub: 'Без новых расходов',
+        apply: function (s, a) { a.mood(s, 1, 0); } }
+    ]
+  });
+
+  ev('life-move-closer', {
+    kind: 'opportunity', tags: ['life', 'housing', 'energy', 'easy', 'mid', 'hard'], concept: 'energy',
+    requires: function (s) { return L(s).commute >= 45; },
+    shortTitle: 'Переезд', title: 'Квартира в двадцати минутах от работы',
+    text: function (s) { var l = L(s); return (l.home === 'С родителями' ? 'Можно наконец съехать от родителей' : 'Сдаётся квартира рядом с работой') + ': дорога сократится с ' + l.commute + ' до 20 минут. Аренда выше нынешних расходов на жильё на ' + rub(s, 9000) + ' в месяц, плюс переезд.'; },
+    choices: [
+      { id: 'move', label: 'Переехать', sub: '+{9000} ₽/мес и {25000} ₽ на переезд',
+        apply: function (s, a) { var l = L(s); a.spend(s, sum(s, 25000), 'Переезд', 'living'); a.mandatoryDelta(s, sum(s, 9000)); a.life(s, { home: 'Съёмная квартира рядом с работой', commute: 20 }); a.mood(s, l.home === 'С родителями' ? 4 : 2, 6); } },
+      { id: 'stay', label: 'Оставить всё как есть', sub: 'Дешевле, но дорога длинная',
+        apply: function (s, a) { a.mood(s, 0, -1); } }
+    ]
+  });
+
+  ev('life-esop', {
+    kind: 'opportunity', tags: ['life', 'invest', 'career', 'save', 'income', 'easy', 'mid', 'hard'], concept: 'diversify',
+    shortTitle: 'Акции со скидкой', title: 'Акции компании для сотрудников со скидкой 15%',
+    text: 'Работодатель продаёт сотрудникам акции «Нордсталь» на 15% дешевле рынка. Бумаги попадут в ваш портфель на бирже: их можно держать или продать. Но если дела у компании пойдут плохо, вы рискуете и работой, и вложениями сразу.',
+    choices: [
+      { id: 'small', label: 'Купить немного', sub: '{20000} ₽ → акции на {23500} ₽',
+        needs: function (s) { return s.cash >= sum(s, 20000); },
+        apply: function (s, a) { a.grantShares(s, 'nord', sum(s, 20000), .15); a.mood(s, 1, 0); } },
+      { id: 'big', label: 'Купить на крупную сумму', sub: '{60000} ₽ → акции на {70600} ₽',
+        needs: function (s) { return s.cash >= sum(s, 60000); },
+        apply: function (s, a) { a.grantShares(s, 'nord', sum(s, 60000), .15); a.mood(s, -1, 0); } },
+      { id: 'no', label: 'Не покупать', sub: 'Деньги остаются свободными',
+        apply: function (s, a) { a.mood(s, 0, 0); } }
+    ]
+  });
+
   ['dental', 'appliance-break', 'wedding-invite', 'vacation', 'gym-health',
    'friend-loan', 'scam-bank-call', 'scam-fine', 'side-job', 'freelance',
    'raise-ask', 'promotion-load', 'subs-creep', 'buy-phone', 'health-signal',
@@ -3404,7 +3526,9 @@
    'daily-course-discount', 'daily-emergency-thought', 'daily-home-repair-small',
    'daily-neighbor-flood', 'daily-boss-hint', 'daily-new-job-offer',
    'daily-friend-business', 'daily-guarantor-ask', 'daily-card-fraud',
-   'daily-used-car', 'daily-crypto-hype', 'daily-invest-regular'
+   'daily-used-car', 'daily-crypto-hype', 'daily-invest-regular',
+   // Жизнь: эти три могут прийти в любой месяц, остальные — по условиям
+   'life-courses', 'life-job-far', 'life-esop'
   ].forEach(function (id) { if (POOL[id]) POOL[id].filler = true; });
 
   root.EventPool = POOL;

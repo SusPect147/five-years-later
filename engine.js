@@ -544,6 +544,43 @@
     else if (t.op === 'repay') repayDebt(s, t.amount, t.debtId, t.fromReserve);
   }
 
+  /*
+   *  ПРОФИЛЬ ЖИЗНИ: работа, образование, жильё, машина, дорога
+   *
+   *  Это то, из чего в жизни складываются и доход, и расходы, и усталость.
+   *  Стартовые значения сценарий может задать явно (start.life), иначе они
+   *  выводятся из сценария: «Живу с родителями» — живёт с родителями,
+   *  студенческие сценарии — учится, и так далее. Деньги профиль сам не
+   *  двигает: их двигают события, которые меняют профиль. Единственный
+   *  постоянный эффект — дорога: каждые полчаса сверх стартовой дороги
+   *  в одну сторону съедают силы каждый месяц.
+   */
+  var JOB_LADDER = ['Стажёр', 'Младший специалист', 'Специалист', 'Старший специалист',
+    'Руководитель группы', 'Руководитель отдела'];
+  var EDU_TITLES = ['Школа', 'Колледж', 'Высшее', 'Высшее + курсы'];
+  /** Выше какой ступени не пустит образование: без диплома руководить не возьмут. */
+  function jobCap(eduRank) { return [2, 3, 4, 5][Math.max(0, Math.min(3, eduRank))]; }
+
+  function makeLife(scenario) {
+    var st = scenario.start, L = st.life || {};
+    var t = (scenario.id + ' ' + scenario.title + ' ' + (scenario.tagline || '')).toLowerCase();
+    var inc = st.income || 0;
+    var student = /студ|учёб|учеб|стаж|study|student/.test(t);
+    var level = L.jobLevel != null ? L.jobLevel
+      : student ? 0 : inc < 45000 ? 1 : inc < 85000 ? 2 : inc < 130000 ? 3 : 4;
+    var eduRank = L.eduRank != null ? L.eduRank : student ? 1 : inc < 55000 ? 1 : 2;
+    var car = L.car != null ? !!L.car : /машин|авто|car/.test(t);
+    var home = L.home || (/родител|parent/.test(t) ? 'С родителями'
+      : /ипотек|mortgage/.test(t) ? 'Квартира в ипотеке' : 'Съёмная квартира');
+    var commute = L.commute != null ? L.commute : (car ? 30 : 50);
+    return {
+      job: L.job || JOB_LADDER[level], jobLevel: level,
+      edu: student && L.edu == null ? 'Учится в вузе' : (L.edu || EDU_TITLES[eduRank]), eduRank: eduRank,
+      home: home, car: car ? (L.carLabel || 'Подержанная машина') : null,
+      commute: commute, commute0: commute
+    };
+  }
+
   function initState(scenario) {
     var st = scenario.start;
     return {
@@ -586,6 +623,9 @@
       // Портфель бумаг. Пустой в начале любой партии, поэтому старые
       // сохранения и сценарии без вложений ведут себя ровно как раньше.
       portfolio: [],
+
+      // Работа, образование, жильё, машина и дорога — см. makeLife
+      life: makeLife(scenario),
 
       // Накопительный счёт: остаток, минимальный остаток текущего месяца
       // (по нему считается процент) и отметка о снятии.
@@ -960,6 +1000,55 @@
       api.defer(s, months, back);
       return applied;
     },
+    /**
+     * Изменить профиль жизни. promote — на сколько ступеней вверх по
+     * должностям (не выше потолка образования), study — на сколько
+     * ступеней образования. Остальные поля ставятся как есть.
+     */
+    life: function (s, patch) {
+      var L = s.life || (s.life = makeLife({ id: '', title: '', start: { income: s.income } }));
+      if (patch.study) {
+        L.eduRank = Math.min(3, L.eduRank + patch.study);
+        L.edu = EDU_TITLES[L.eduRank];
+        api.note(s, 'Образование: ' + L.edu, 0, 'good');
+      }
+      if (patch.promote) {
+        var to = Math.min(jobCap(L.eduRank), L.jobLevel + patch.promote, JOB_LADDER.length - 1);
+        if (to > L.jobLevel) {
+          L.jobLevel = to;
+          L.job = JOB_LADDER[to];
+          api.note(s, 'Новая должность: ' + L.job, 0, 'good');
+        }
+      }
+      if (patch.job) L.job = patch.job;
+      if (patch.home) { L.home = patch.home; api.note(s, 'Жильё: ' + L.home, 0, 'info'); }
+      if (patch.car !== undefined) { L.car = patch.car; if (patch.car) api.note(s, 'Своя машина', 0, 'info'); }
+      if (patch.commute != null) L.commute = Math.max(5, Math.round(patch.commute));
+      return L;
+    },
+
+    /**
+     * Акции работодателя со скидкой: игрок платит paid, а в портфель
+     * ложится бумага по рыночной цене paid / (1 − discount). Дальше это
+     * обычная позиция: дорожает и дешевеет вместе с рынком, продаётся на бирже.
+     */
+    grantShares: function (s, instId, paid, discount) {
+      var inst = instrument(instId);
+      paid = Math.floor(paid);
+      if (!inst || paid <= 0 || paid > s.cash) return 0;
+      var px = price(s, instId);
+      if (!(px > 0)) return 0;
+      var units = paid / (1 - (discount || 0)) / px;
+      s.cash -= paid;
+      s.flows.invested += paid;
+      var h = holdingOf(s, instId);
+      if (h) { h.units += units; h.cost += paid; }
+      else s.portfolio.push({ instId: instId, units: units, cost: paid, since: s.month });
+      s.stats.invested += paid;
+      api.note(s, 'Акции со скидкой: ' + inst.name, -paid, 'invest');
+      return units;
+    },
+
     mandatoryDelta: function (s, delta) {
       s.mandatory += delta;
       if (s.mandatory < 0) s.mandatory = 0;
@@ -1238,6 +1327,13 @@
       s.energy -= 1.2;
     } else if (s.autoSave >= 0.15) {
       s.quality -= 0.3;
+    }
+    // Дорога до работы: каждые полчаса сверх стартовой дороги съедают силы,
+    // а переезд ближе или машина возвращают их. На старте эффект нулевой.
+    if (s.life && s.life.commute0 != null) {
+      var extraRoad = (s.life.commute - s.life.commute0) / 30;
+      if (extraRoad > 0) s.energy -= extraRoad * 1.1;
+      else if (extraRoad < 0) s.energy += Math.min(1.2, -extraRoad * 0.6);
     }
     // Восстановление убывает по мере приближения к норме: последние 20 пунктов
     // добираются медленно. Плюс высокая долговая нагрузка мешает отдыхать.
@@ -2122,6 +2218,8 @@
   }
 
   var EngineExport = {
+    jobCap: jobCap,
+    JOB_LADDER: JOB_LADDER,
     // Масштаб сумм под доход сценария. Нужен и интерфейсу: он подставляет
     // те же суммы в текст события, чтобы цифра в тексте и списание совпадали.
     scaleAmount: scaleAmount,

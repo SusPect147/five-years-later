@@ -94,7 +94,8 @@
     add: function (entry) {
       // Показываем результат сразу, не дожидаясь ответа сервера: он тот же,
       // если игра не подделана. В таблице он закрепится после проверки.
-      board = board.concat([entry]);
+      board = board.concat([Object.assign({}, entry, { me: true, playerId: 'me',
+        anonymous: !!(B.Store && B.Store.data.anonymous) })]);
       writeJSON(CACHE_KEY, board);
       submitRun(entry);
       return entry;
@@ -154,6 +155,10 @@
   function pullProgress() {
     return post({ action: 'progress' }).then(function (res) {
       if (!res || !res.ok) return;
+      if (res.player && B.Store) {
+        B.Store.data.anonymous = !!res.player.anonymous;
+        B.Store.save();
+      }
       var ids = (res.progress && res.progress.concepts) || [];
       if (ids.length && B.Store && B.Store.learnAll) B.Store.learnAll(ids);
       // Приглашённые друзья: число с сервера открывает значки «За друзей»
@@ -184,6 +189,21 @@
   window.FylProfile = {
     online: true,
     load: function () { return post({ action: 'progress' }); }
+  };
+
+  /*
+   * «Анонимно»: имя и аватарка не показываются в таблице лидеров.
+   * Выбор хранит сервер, поэтому он одинаковый на всех устройствах.
+   */
+  window.FylPrivacy = {
+    get: function () { return !!(B.Store && B.Store.data.anonymous); },
+    set: function (anonymous) {
+      return post({ action: 'privacy', anonymous: !!anonymous }).then(function (res) {
+        if (!res || !res.ok) throw new Error((res && res.error) || 'privacy_failed');
+        if (B.Store) { B.Store.data.anonymous = !!res.anonymous; B.Store.save(); }
+        return refreshBoard().then(function () { return res; });
+      });
+    }
   };
 
   /*

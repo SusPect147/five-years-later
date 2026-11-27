@@ -305,8 +305,15 @@
 
   /** Стандартная сетка слотов: удобный помощник, чтобы не дублировать. */
   function slots(list, months) {
-    return densify(list.map(function (x) { return { month: x[0], tags: x[1] }; }),
-                   months || 60);
+    var base = list.map(function (x) { return { month: x[0], tags: x[1] }; });
+    // Раз в год — момент «жизни»: работа, учёба, жильё, машина, акции.
+    // Месяцы не кратны трём, поэтому не спорят с сюжетными слотами.
+    var busy = {};
+    base.forEach(function (x) { busy[x.month] = true; });
+    [10, 22, 34, 46].forEach(function (m) {
+      if (m < (months || 60) && !busy[m]) base.push({ month: m, tags: ['life'] });
+    });
+    return densify(base, months || 60);
   }
 
   function scenario(def) { SCENARIOS.push(def); return def; }

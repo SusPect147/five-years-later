@@ -317,7 +317,11 @@
     trendDown: '<path d="M4 7.5 9.5 13l3.5-3.2L20 17"/><path d="M15.5 17H20v-4.4"/>',
     minus: '<path d="M5.5 12h13"/>',
     plus: '<path d="M12 5.5v13M5.5 12h13"/>',
-    coin: '<ellipse cx="12" cy="7.5" rx="7" ry="3"/><path d="M5 7.5v9c0 1.7 3.1 3 7 3s7-1.3 7-3v-9"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'
+    coin: '<ellipse cx="12" cy="7.5" rx="7" ry="3"/><path d="M5 7.5v9c0 1.7 3.1 3 7 3s7-1.3 7-3v-9"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
+    book: '<path d="M4.5 5.5A2 2 0 0 1 6.5 3.5H19.5v15H6.5a2 2 0 0 0-2 2z"/><path d="M4.5 20.5v-15"/><path d="M9 8h6"/>',
+    trophy: '<path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6.5H5a2.5 2.5 0 0 0 3 3.6M16 6.5h3a2.5 2.5 0 0 1-3 3.6"/><path d="M12 13.5v3.5M8.5 20h7"/>',
+    medal: '<circle cx="12" cy="14.5" r="5"/><path d="m8.6 10.8-3-6.3h4l2.4 5M15.4 10.8l3-6.3h-4L12 9.5"/>',
+    home: '<path d="M4 11 12 4.5l8 6.5"/><path d="M6.2 9.5v10h11.6v-10"/>'
   };
 
   function icon(name, cls) {
@@ -364,7 +368,7 @@
       // Приватное окно запрещает запись — это не ошибка игры
       feature(function () { localStorage.setItem(Theme.KEY, t); });
       var m = document.querySelector('meta[name="theme-color"]');
-      if (m) m.setAttribute('content', t === 'dark' ? '#161A22' : '#FFF6E8');
+      if (m) m.setAttribute('content', t === 'dark' ? '#000000' : '#F5F5F7');
     },
 
     toggle: function () {
@@ -383,12 +387,65 @@
       b.setAttribute('title', dark ? 'Светлая тема' : 'Тёмная тема');
     }
     paint();
-    b.onclick = function () {
+    b.onclick = function (e) {
       MaxBridge.haptic('light');
-      Theme.toggle();
+      switchThemeFrom(b, e);
       paint();
     };
     return b;
+  }
+
+  /*
+   *  Смена темы с круговым раскрытием от кнопки (View Transitions API).
+   *  Где API нет или включено «меньше движения» — тема меняется сразу,
+   *  как раньше. Сама логика темы прежняя: Theme.toggle().
+   */
+  function switchThemeFrom(btn, e) {
+    var reduced = feature(function () {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }, false);
+    if (!document.startViewTransition || reduced) { Theme.toggle(); return; }
+    var r = btn.getBoundingClientRect();
+    var x = e && e.clientX ? e.clientX : r.left + r.width / 2;
+    var y = e && e.clientY ? e.clientY : r.top + r.height / 2;
+    var end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    var vt = feature(function () { return document.startViewTransition(function () { Theme.toggle(); }); }, null);
+    if (!vt) { Theme.toggle(); return; }
+    vt.ready.then(function () {
+      document.documentElement.animate(
+        { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + end + 'px at ' + x + 'px ' + y + 'px)'] },
+        { duration: 520, easing: 'cubic-bezier(.16,1,.3,1)', pseudoElement: '::view-transition-new(root)' });
+    }).catch(function () {});
+  }
+
+  /*
+   *  Нижний таб-бар для телефона: пять разделов вне партии.
+   *  На широком экране скрыт CSS-ом — там те же разделы в шапке и меню.
+   */
+  function addTabbar(screenEl, active) {
+    var bar = el('nav', 'tabbar');
+    bar.setAttribute('aria-label', 'Разделы');
+    [
+      ['menu', 'home', 'Игра', function () { renderMenu(); }],
+      ['library', 'book', 'Знания', function () { renderLibrary(); }],
+      ['leaders', 'trophy', 'Рейтинг', function () { renderLeaders(); }],
+      ['achievements', 'medal', 'Награды', function () { renderAchievements(); }],
+      ['history', 'clock', 'История', function () { renderHistory(); }]
+    ].forEach(function (t) {
+      var b = el('button', 'tb-item' + (t[0] === active ? ' on' : ''));
+      b.appendChild(icon(t[1]));
+      b.appendChild(el('span', null, t[2]));
+      if (t[0] === active) b.setAttribute('aria-current', 'page');
+      b.onclick = function () {
+        if (t[0] === active) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+        MaxBridge.haptic('light');
+        t[3]();
+        window.scrollTo(0, 0);
+      };
+      bar.appendChild(b);
+    });
+    screenEl.classList.add('has-tabbar');
+    screenEl.appendChild(bar);
   }
 
   /** Скопировать текст: сначала современным способом, потом старым. */
@@ -726,162 +783,89 @@
     MaxBridge.backButton(false);
     root.innerHTML = '';
 
+    /*
+     *  ЗАСТАВКА «СТРОКИ + ЧАСТИЦЫ»
+     *
+     *  Экран только прогружает игру, чтобы внутри ничего не тормозило:
+     *  шрифты, сборку всех сценариев, цены на бирже, пробную партию и
+     *  ответ сервера. Когда всё готово, заставка уходит сама — кнопки
+     *  «Начать» нет. Кнопка «Открыть игру» появляется, только если
+     *  загрузка идёт дольше пяти секунд.
+     *
+     *  На фоне навстречу друг другу едут контурные строки финансовых
+     *  слов, поверх них монеты-точки собираются в цифру 5 ровно настолько,
+     *  насколько загружена игра. В конце точки разлетаются, строки гаснут.
+     */
     var reduced = feature(function () {
       return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }, false);
 
-    var w = el('div', 'screen splash');
-    var stage = el('div', 'splash-stage');
-    var ns = 'http://www.w3.org/2000/svg';
+    var w = el('div', 'screen splash sp6');
+    w.appendChild(el('h1', 'sp6-sr', 'Пять лет спустя — загрузка'));
 
-    /* Часы: циферблат на 60 месяцев */
-
-    var clock = el('div', 'splash-clock');
-    var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 112 112');
-    svg.setAttribute('aria-hidden', 'true');
-
-    // Градиент кольца: от тусклой латуни к светлой — прогресс «нагревается»
-    var defs = document.createElementNS(ns, 'defs');
-    var grad = document.createElementNS(ns, 'linearGradient');
-    grad.setAttribute('id', 'scGrad');
-    grad.setAttribute('x1', '0'); grad.setAttribute('y1', '0');
-    grad.setAttribute('x2', '1'); grad.setAttribute('y2', '1');
-    [['0', '#8E7038'], ['0.55', '#C9A15C'], ['1', '#E6C892']].forEach(function (s) {
-      var st = document.createElementNS(ns, 'stop');
-      st.setAttribute('offset', s[0]);
-      st.setAttribute('stop-color', s[1]);
-      grad.appendChild(st);
+    var WORDS = [['ЗАРПЛАТА', 's'], ['АРЕНДА', 'o'], ['РЕЗЕРВ', 'a'], ['КРЕДИТ', 'o'], ['ВКЛАД', 's'],
+      ['АКЦИИ', 'o'], ['ИПОТЕКА', 's'], ['КЭШБЭК', 'o']];
+    var rowsBox = el('div', 'sp6-rows');
+    rowsBox.setAttribute('aria-hidden', 'true');
+    [[0, false], [3, true], [5, false], [2, true], [6, true]].forEach(function (def) {
+      var row = el('div', 'sp6-mq' + (def[1] ? ' r' : ''));
+      var line = el('span');
+      for (var rep = 0; rep < 2; rep++) {
+        for (var k = 0; k < 8; k++) {
+          var wd = WORDS[(k + def[0]) % WORDS.length];
+          line.appendChild(el('b', wd[1], wd[0]));
+          line.appendChild(el('i', 'sep', ' · '));
+        }
+      }
+      row.appendChild(line);
+      rowsBox.appendChild(row);
     });
-    defs.appendChild(grad);
-    svg.appendChild(defs);
+    w.appendChild(rowsBox);
 
-    // Засечки: 60 штук по числу месяцев, каждая двенадцатая — граница года
-    var cx = 56, cy = 56;
-    for (var i = 0; i < SPLASH_MONTHS; i++) {
-      var isYear = (i % 12 === 0);
-      var a = (i / SPLASH_MONTHS) * Math.PI * 2 - Math.PI / 2;
-      var r1 = isYear ? 38 : 41.5;
-      var r2 = 45;
-      var ln = document.createElementNS(ns, 'line');
-      ln.setAttribute('x1', (cx + Math.cos(a) * r1).toFixed(2));
-      ln.setAttribute('y1', (cy + Math.sin(a) * r1).toFixed(2));
-      ln.setAttribute('x2', (cx + Math.cos(a) * r2).toFixed(2));
-      ln.setAttribute('y2', (cy + Math.sin(a) * r2).toFixed(2));
-      ln.setAttribute('class', 'sc-face' + (isYear ? ' year' : ''));
-      svg.appendChild(ln);
-    }
+    var cv = el('canvas', 'sp6-canvas');
+    cv.setAttribute('aria-hidden', 'true');
+    w.appendChild(cv);
 
-    var R = 51;
-    var CIRC = 2 * Math.PI * R;
+    // Низ экрана — одна колонка: проценты, под ними (только при долгой
+    // загрузке) объяснение и кнопка. Колонка, а не наложение: раньше
+    // плашка процентов налезала на текст.
+    var bottom = el('div', 'sp6-bottom');
+    var pct = el('div', 'sp6-pct', '0%');
+    pct.setAttribute('role', 'progressbar');
+    pct.setAttribute('aria-valuemin', '0');
+    pct.setAttribute('aria-valuemax', '100');
+    pct.setAttribute('aria-label', 'Загрузка игры');
+    bottom.appendChild(pct);
+    var stepLab = el('div', 'sp6-step', '');
+    bottom.appendChild(stepLab);
+    var slowBox = el('div', 'sp6-slow');
+    slowBox.appendChild(el('p', null, 'Загрузка дольше обычного. Можно открыть игру сейчас — остальное догрузится по ходу.'));
+    var openBtn = el('button', 'ghost-btn sp6-open');
+    openBtn.appendChild(el('span', null, 'Открыть игру'));
+    openBtn.onclick = function () { MaxBridge.haptic('medium'); leaveSplash(); };
+    slowBox.appendChild(openBtn);
+    bottom.appendChild(slowBox);
+    w.appendChild(bottom);
 
-    var rail = document.createElementNS(ns, 'circle');
-    rail.setAttribute('cx', cx); rail.setAttribute('cy', cy); rail.setAttribute('r', R);
-    rail.setAttribute('class', 'sc-rail');
-    svg.appendChild(rail);
+    w.appendChild(el('div', 'splash-foot', 'Обучающая модель. Все организации, бумаги и предложения вымышлены.'));
+    root.appendChild(w);
+    resetScroll();
 
-    // Шлейф стрелки — короткая дуга позади неё, чтобы движение читалось.
-    // Пунктир задаётся ровно на длину окружности: с произвольным зазором
-    // рисунок повторяется реже, чем виток, и дуга просто пропадает.
-    var TR = 34;
-    var TR_C = 2 * Math.PI * TR;
-    var TR_ARC = TR_C * 0.16;
-    var trail = document.createElementNS(ns, 'circle');
-    trail.setAttribute('cx', cx); trail.setAttribute('cy', cy); trail.setAttribute('r', String(TR));
-    trail.setAttribute('class', 'sc-trail');
-    trail.setAttribute('stroke-dasharray', TR_ARC.toFixed(2) + ' ' + (TR_C - TR_ARC).toFixed(2));
-    svg.appendChild(trail);
+    /* Шаги загрузки: каждый честно что-то грузит или считает */
 
-    var ring = document.createElementNS(ns, 'circle');
-    ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', R);
-    ring.setAttribute('class', 'sc-ring');
-    ring.setAttribute('stroke-dasharray', CIRC.toFixed(2));
-    ring.setAttribute('stroke-dashoffset', CIRC.toFixed(2));
-    svg.appendChild(ring);
-
-    // Стрелка сделана коротким штрихом у обода, а не спицей из центра:
-    // полноразмерная стрелка перечёркивала цифру года в середине.
-    var handG = document.createElementNS(ns, 'g');
-    var tail = document.createElementNS(ns, 'path');
-    tail.setAttribute('d', 'M56 32V27');
-    tail.setAttribute('class', 'sc-hand sc-hand-tail');
-    handG.appendChild(tail);
-    var hand = document.createElementNS(ns, 'path');
-    hand.setAttribute('d', 'M56 26V13');
-    hand.setAttribute('class', 'sc-hand');
-    handG.appendChild(hand);
-    svg.appendChild(handG);
-
-    clock.appendChild(svg);
-
-    var yearBox = el('div', 'sc-year');
-    var yearNum = el('div', 'sc-year-num', '0');
-    var yearLab = el('div', 'sc-year-lab', 'год');
-    yearBox.appendChild(yearNum);
-    yearBox.appendChild(yearLab);
-    clock.appendChild(yearBox);
-    stage.appendChild(clock);
-
-    /* Заголовок */
-
-    stage.appendChild(el('div', 'splash-kicker', 'финансовый симулятор'));
-
-    var title = el('h1', 'splash-title');
-    // Внутренний <i> едет из-под маски: у строк появляется вес титра
-    var l1 = el('span', 'splash-line'); l1.appendChild(el('i', null, 'Пять лет'));
-    var l2 = el('span', 'splash-line splash-line-2'); l2.appendChild(el('i', null, 'спустя'));
-    title.appendChild(l1);
-    title.appendChild(l2);
-    stage.appendChild(title);
-
-    stage.appendChild(el('p', 'splash-sub',
-      'Каждое решение кажется разумным в момент, когда вы его принимаете. Счёт приходит позже.'));
-
-    /* Шкала времени = индикатор загрузки */
-
-    var tl = el('div', 'splash-tl');
-    var tlRail = el('div', 'stl-rail');
-    var ticks = [];
-    for (var m = 0; m < SPLASH_MONTHS; m++) {
-      var t = el('i', 'stl-tick' + (m % 12 === 0 ? ' year' : ''));
-      tlRail.appendChild(t);
-      ticks.push(t);
-    }
-    var head = el('i', 'stl-head');
-    tlRail.appendChild(head);
-    tl.appendChild(tlRail);
-
-    var yearsRow = el('div', 'stl-years');
-    var yearLabels = [];
-    for (var y = 1; y <= SPLASH_YEARS; y++) {
-      var yl = el('span', 'stl-year', y === 1 ? '1 год' : (y < 5 ? y + ' года' : y + ' лет'));
-      yearsRow.appendChild(yl);
-      yearLabels.push(yl);
-    }
-    tl.appendChild(yearsRow);
-
-    var marks = el('div', 'stl-marks');
-    marks.appendChild(el('span', null, 'сегодня'));
-    marks.appendChild(el('span', null, 'через 60 месяцев'));
-    tl.appendChild(marks);
-    stage.appendChild(tl);
-
-    /* Журнал сборки: показывает, что именно собирается */
-
-    /*
-     * Шкала показывает не прошедшее время, а реально сделанную работу.
-     * Каждая задача честно что-то грузит или считает: сборка сценариев
-     * из пула событий, прогрев цен, ответ сервера. Вес — грубая оценка
-     * доли, чтобы полоса двигалась ровно, а не рывком в конце.
-     */
     var steps = [
       {
-        text: 'Проверяем шрифты',
+        text: 'Шрифты',
         weight: 0.6,
         run: function (progress, ready) {
+          // Веб-шрифт — украшение, а не условие запуска: ждём его
+          // не дольше полутора секунд, дальше — системный.
+          var fontDone = false;
+          var fontReady = function () { if (!fontDone) { fontDone = true; ready(); } };
+          setTimeout(fontReady, 1500);
           if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
-            document.fonts.ready.then(ready, ready);
-          } else ready();
+            document.fonts.ready.then(fontReady, fontReady);
+          } else fontReady();
         }
       },
       {
@@ -903,7 +887,7 @@
         }
       },
       {
-        text: 'Считаем рынок и цены',
+        text: 'Считаем цены на бирже',
         weight: 1.4,
         run: function (progress, ready) {
           var list = C.instruments || [];
@@ -917,252 +901,222 @@
         }
       },
       {
+        text: 'Пробная партия',
+        weight: 1.6,
+        run: function (progress, ready) {
+          // Прогоняем одну партию целиком, чтобы первый настоящий ход
+          // не ждал, пока браузер «разогреет» движок.
+          try {
+            var sc = (C.scenarios || [])[0];
+            if (!sc) { ready(); return; }
+            var built = E.resolveScenario(sc, C.pool, 'warmup-run');
+            var picks = [], run = E.simulate(built, 'warmup-run', picks), guard = 0;
+            (function step() {
+              var t0 = Date.now();
+              while (run && run.awaiting && guard++ < 300 && Date.now() - t0 < 12) {
+                var opts = E.availableChoices(run.awaiting, run.state);
+                picks.push({ eventId: run.awaiting.id, choiceId: opts[guard % opts.length].id });
+                run = E.simulate(built, 'warmup-run', picks);
+              }
+              progress(run && run.state ? Math.min(1, run.state.month / 60) : 1);
+              if (run && run.awaiting && guard < 300) setTimeout(step, 0); else ready();
+            })();
+          } catch (e) { ready(); }
+        }
+      },
+      {
         text: 'Связь с сервером',
         weight: 3,
-        run: function (progress, ready, row) {
+        run: function (progress, ready) {
           var boot = window.FylBoot;
-          if (!boot || !boot.then) {
-            // Игра открыта вне MAX — сервера просто нет, и это не ошибка.
-            var txt = row && row.querySelector('.slog-txt');
-            if (txt) txt.textContent = 'Готово к игре';
-            ready();
-            return;
-          }
+          // Вне MAX сервера просто нет, и это не ошибка.
+          if (!boot || !boot.then) { ready(); return; }
           boot.then(ready, ready);
         }
       }
     ];
-    var log = el('div', 'splash-log');
-    var rows = steps.map(function (st) {
-      var row = el('div', 'slog-row');
-      row.appendChild(el('i', 'slog-dot'));
-      row.appendChild(el('span', 'slog-txt', st.text));
-      log.appendChild(row);
-      return row;
-    });
-    stage.appendChild(log);
 
-    /* Действия */
+    /* Частицы: точки-монеты собираются в цифру 5 */
 
-    var actions = el('div', 'splash-actions');
-    var go = el('button', 'primary-btn splash-cta');
-    go.appendChild(el('span', null, 'Начать'));
-    go.appendChild(icon('arrow'));
-    go.disabled = true;
-    go.onclick = function () { MaxBridge.haptic('medium'); leaveSplash(); };
-    actions.appendChild(go);
-    var skip = el('button', 'link-btn splash-skip', 'Пропустить');
-    skip.onclick = function () { leaveSplash(); };
-    actions.appendChild(skip);
-    stage.appendChild(actions);
-
-    w.appendChild(stage);
-    w.appendChild(el('div', 'splash-foot',
-      'Обучающая модель. Все организации, бумаги и предложения вымышлены.'));
-
-    root.appendChild(w);
-    resetScroll();
-
-    /* Один механизм на всё движение */
-
-    var lit = 0;         // сколько месяцев уже прожито
-    var shownYear = 0;   // какой год показан в центре часов
-    var doneStep = -1;   // последняя отмеченная строка журнала
-    var raf = 0;
-    var autoTimer = 0;
-    var buildTimer = 0;
-    var hotTimers = [];
-
-    function apply(p) {
-      if (p < 0) p = 0; else if (p > 1) p = 1;
-
-      // Кольцо и стрелка
-      ring.setAttribute('stroke-dashoffset', (CIRC * (1 - p)).toFixed(2));
-      var deg = p * 360 * SPLASH_YEARS;
-      handG.setAttribute('transform', 'rotate(' + deg.toFixed(2) + ' 56 56)');
-      trail.setAttribute('stroke-dashoffset',
-        (TR_ARC - (deg / 360) * TR_C % TR_C).toFixed(2));
-
-      // Счётчик лет в центре
-      var yr = Math.min(SPLASH_YEARS, Math.floor(p * SPLASH_YEARS) + 1);
-      if (yr !== shownYear) {
-        shownYear = yr;
-        yearNum.textContent = String(yr);
-        yearLab.textContent = (yr === 1 ? 'год' : yr < 5 ? 'года' : 'лет');
-        yearNum.classList.remove('flip');
-        void yearNum.offsetWidth;   // перезапуск анимации переворота
-        yearNum.classList.add('flip');
+    var pt = null;
+    function cssVar(name, fallback) {
+      return feature(function () {
+        return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+      }, fallback);
+    }
+    function initParticles() { try { initParticlesUnsafe(); } catch (e) { pt = null; } }
+    function initParticlesUnsafe() {
+      var ctx = feature(function () { return cv.getContext('2d'); }, null);
+      if (!ctx || !w.getBoundingClientRect) return;
+      var r = w.getBoundingClientRect();
+      var W = Math.max(1, Math.round(r.width)), H = Math.max(1, Math.round(window.innerHeight || r.height));
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = W * dpr; cv.height = H * dpr;
+      cv.style.width = W + 'px'; cv.style.height = H + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var off = document.createElement('canvas');
+      off.width = W; off.height = H;
+      var o = off.getContext('2d');
+      // На низких экранах цифра меньше и выше: снизу должно хватить места
+      // для процентов и сообщения о долгой загрузке.
+      var short = H < 700;
+      var CY = H * (short ? .3 : .42);
+      var S = Math.min(W, H) * (short ? .44 : .6);
+      o.fillStyle = '#000';
+      o.font = '800 ' + S + 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Arial, sans-serif';
+      o.textAlign = 'center'; o.textBaseline = 'middle';
+      o.fillText('5', W / 2, CY);
+      var img = o.getImageData(0, 0, W, H).data, pts = [];
+      var step = Math.max(5, Math.round(S / 40));
+      for (var y = 0; y < H; y += step) for (var x = 0; x < W; x += step) {
+        if (img[(y * W + x) * 4 + 3] > 128) pts.push([x, y]);
       }
-
-      // Шкала месяцев
-      var target = Math.round(p * SPLASH_MONTHS);
-      while (lit < target) {
-        var node = ticks[lit];
-        node.classList.add('lit', 'hot');
-        (function (n) {
-          hotTimers.push(setTimeout(function () { n.classList.remove('hot'); }, 260));
-        })(node);
-        lit++;
-        if (lit % 12 === 0) {
-          var idx = lit / 12 - 1;
-          if (yearLabels[idx]) yearLabels[idx].classList.add('on');
-        }
+      var seed = 7;
+      function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+      pt = {
+        ctx: ctx, W: W, H: H, CY: CY,
+        acc: cssVar('--acc', '#0071e3'), gold: cssVar('--gold', '#ffcc00'),
+        parts: pts.map(function (t) {
+          return { tx: t[0], ty: t[1], a: rnd() * Math.PI * 2, r: Math.max(W, H) * (.3 + rnd() * .5),
+            sp: .4 + rnd() * .8, size: 1.3 + rnd() * 1.6, gold: rnd() < .22, delay: rnd() * .35,
+            vx: (rnd() - .5) * 9, vy: (rnd() - .5) * 9 - 2 };
+        })
+      };
+    }
+    function draw(p, now, ex) {
+      if (!pt) return;
+      var ctx = pt.ctx;
+      ctx.clearRect(0, 0, pt.W, pt.H);
+      for (var i = 0; i < pt.parts.length; i++) {
+        var s = pt.parts[i];
+        var k = Math.max(0, Math.min(1, (p - s.delay * .5) / (.8 - s.delay * .5)));
+        var e = 1 - Math.pow(1 - k, 3);
+        var ang = s.a + now / 1000 * s.sp;
+        var ox = pt.W / 2 + Math.cos(ang) * s.r, oy = pt.CY + Math.sin(ang) * s.r * .7;
+        var x = ox + (s.tx - ox) * e, y = oy + (s.ty - oy) * e;
+        var alpha = .35 + .65 * e;
+        if (ex) { x += s.vx * ex * 40; y += (s.vy * ex + ex * ex * 6) * 40; alpha *= 1 - ex; }
+        if (alpha <= 0) continue;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = s.gold ? pt.gold : pt.acc;
+        ctx.beginPath(); ctx.arc(x, y, s.size, 0, Math.PI * 2); ctx.fill();
       }
-      head.style.left = 'calc(' + (p * 100) + '% - 0.5px)';
-
+      ctx.globalAlpha = 1;
     }
 
-    var finished = false;
-    function finish() {
-      if (finished || done) return;
-      finished = true;
-      clearTimeout(buildTimer);
-      apply(1);
-      // Последняя строка журнала не пульсирует, а горит латунью: партия собрана.
-      for (var s = 0; s < rows.length; s++) rows[s].classList.add('done');
-      rows[rows.length - 1].classList.add('on', 'ready');
-      tl.classList.add('done');
-      go.disabled = false;
-      go.classList.add('ready');
-      MaxBridge.haptic('light');
-      autoTimer = setTimeout(leaveSplash, SPLASH_HOLD_MS);
-    }
-
-    /* Привод шкалы: цель — доля выполненной работы, а не время. */
+    /* Привод: показываем меньшее из «сделано работы» и «прошло времени» */
 
     var totalWeight = 0;
-    for (var wI = 0; wI < steps.length; wI++) totalWeight += steps[wI].weight;
-    var loadedWeight = 0;
-    var shown = 0;
-    var allDone = false;
+    steps.forEach(function (st) { totalWeight += st.weight; });
+    var loadedWeight = 0, shown = 0, allDone = false, current = 0;
     var startedAt = Date.now();
-    var MIN_MS = 2200;     // чтобы на быстром устройстве экран не мигнул
-    var MAX_MS = 9000;     // и не завис, если что-то не отвечает
+    var MIN_MS = 2200;      // на быстром телефоне экран не мигает
+    var MAX_MS = 20000;     // и никогда не висит бесконечно
+    var SLOW_MS = 5000;     // после этого — кнопка «Открыть игру»
+    var raf = 0, buildTimer = 0, slowTimer = 0, timers = [];
+    var done = false, finished = false;
 
-    // Доля шкалы, на которой заканчивается каждый шаг: журнал и полоса
-    // должны идти в ногу, иначе галочки стоят у ещё не заполненной шкалы.
-    var stepEdge = [];
-    (function () {
-      var acc = 0;
-      for (var i = 0; i < steps.length; i++) {
-        acc += steps[i].weight;
-        stepEdge.push(totalWeight ? acc / totalWeight : 1);
-      }
-    })();
-    var stepDone = [];
-
-    function paintLog() {
-      var active = -1;
-      for (var i = 0; i < rows.length; i++) {
-        if (stepDone[i] && shown >= stepEdge[i] - 0.001) {
-          rows[i].classList.add('done');
-        } else if (active < 0) {
-          active = i;
-        }
-      }
-      if (active >= 0) {
-        rows[active].classList.add('on');
-        doneStep = active;
-      }
+    function paint(p, now) {
+      var v = Math.round(p * 100);
+      if (!finished) pct.textContent = v + '%';
+      pct.setAttribute('aria-valuenow', String(v));
+      stepLab.textContent = finished ? '' : (steps[Math.min(current, steps.length - 1)] || {}).text || '';
+      draw(p, now || Date.now(), 0);
     }
 
     function runStep(i) {
       if (done) return;
-      if (i >= steps.length) {
-        allDone = true;
-        if (reduced) finish();
-        return;
-      }
-      var st = steps[i];
-      rows[i].classList.add('on');
-
-      var base = loadedWeight;
-      var settled = false;
-      // Ни одна задача не имеет права держать экран дольше своего лимита.
+      current = i;
+      if (i >= steps.length) { allDone = true; if (reduced) finish(); return; }
+      var st = steps[i], base = loadedWeight, settled = false;
+      // Ни одна задача не держит экран дольше шести секунд.
       var guard = setTimeout(function () { ready(); }, 6000);
-      hotTimers.push(guard);
-
+      timers.push(guard);
       function progress(frac) {
         if (settled) return;
-        var f = frac < 0 ? 0 : (frac > 1 ? 1 : frac);
-        loadedWeight = base + st.weight * f;
+        loadedWeight = base + st.weight * Math.max(0, Math.min(1, frac));
       }
       function ready() {
         if (settled) return;
         settled = true;
         clearTimeout(guard);
         loadedWeight = base + st.weight;
-        stepDone[i] = true;
         runStep(i + 1);
       }
-
-      try { st.run(progress, ready, rows[i]); } catch (e) { ready(); }
+      try { st.run(progress, ready); } catch (e) { ready(); }
     }
 
+    function finish() {
+      if (finished || done) return;
+      finished = true;
+      clearTimeout(buildTimer); clearTimeout(slowTimer);
+      if (raf && window.cancelAnimationFrame) cancelAnimationFrame(raf);
+      shown = 1;
+      paint(1);
+      pct.textContent = 'Готово';
+      w.classList.remove('slow');
+      MaxBridge.haptic('light');
+      if (reduced || !window.requestAnimationFrame) { leaveSplash(); return; }
+      // Короткая пауза на собранной «5», потом точки разлетаются
+      timers.push(setTimeout(function () {
+        if (done) return;
+        w.classList.add('exit');
+        // Страховка: если кадры не идут (фоновая вкладка), уходим по таймеру
+        timers.push(setTimeout(leaveSplash, 1000));
+        var t0 = Date.now();
+        (function boom() {
+          if (done) return;
+          var ex = Math.min(1, (Date.now() - t0) / 800);
+          draw(1, Date.now(), ex);
+          if (ex < 1) raf = requestAnimationFrame(boom); else leaveSplash();
+        })();
+      }, 450));
+    }
+
+    slowTimer = setTimeout(function () {
+      if (!finished && !done) w.classList.add('slow');
+    }, SLOW_MS);
+
     if (window.requestAnimationFrame && !reduced) {
+      requestAnimationFrame(function () { initParticles(); });
       var frameStep = function () {
         if (done || finished) return;
-        // Полоса показывает меньшее из двух: сколько работы сделано и
-        // сколько прошло времени. Так она не скачет до конца на быстром
-        // устройстве и не врёт на медленном — просто ждёт настоящую работу.
-        var elapsedNow = Date.now() - startedAt;
+        var elapsed = Date.now() - startedAt;
         var work = totalWeight ? loadedWeight / totalWeight : 1;
-        var pace = elapsedNow / MIN_MS;
-        var target = work < pace ? work : pace;
+        var target = Math.min(work, elapsed / MIN_MS);
         shown += (target - shown) * 0.16;
         if (target - shown < 0.004) shown = target;
-        apply(shown);
-        paintLog();
-        var elapsed = Date.now() - startedAt;
+        paint(shown, Date.now());
         if (allDone && shown > 0.995 && elapsed >= MIN_MS) { finish(); return; }
         if (elapsed > MAX_MS) { finish(); return; }
         raf = requestAnimationFrame(frameStep);
       };
       runStep(0);
       raf = requestAnimationFrame(frameStep);
-      // Страховка: в фоновой вкладке requestAnimationFrame останавливается.
+      // В фоновой вкладке requestAnimationFrame стоит — страховка
       buildTimer = setTimeout(finish, MAX_MS + 500);
     } else {
-      // «Меньше движения» или очень старый движок: работа та же, без анимации.
       runStep(0);
       buildTimer = setTimeout(finish, MAX_MS);
     }
 
-    /* Лёгкий параллакс: экран отзывается на курсор */
-
-    var onMove = null;
-    var finePointer = feature(function () {
-      return !!(window.matchMedia && window.matchMedia('(pointer: fine)').matches);
-    }, false);
-    if (!reduced && finePointer) {
-      onMove = function (e) {
-        var dx = (e.clientX / window.innerWidth - .5) * 10;
-        var dy = (e.clientY / window.innerHeight - .5) * 7;
-        stage.style.transform = 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0)';
-      };
-      document.addEventListener('mousemove', onMove);
-    }
-
     /* Выход */
 
-    var done = false;
     function leaveSplash() {
-      // Автопереход не должен срабатывать, если игрок уже ушёл с заставки
-      // другим путём: иначе отложенный таймер выкинет его из партии в меню.
+      // Автопереход не должен срабатывать, если игрок уже ушёл с заставки.
       if (done || G.screen !== 'splash') return;
       done = true;
       if (raf && window.cancelAnimationFrame) cancelAnimationFrame(raf);
-      clearTimeout(autoTimer);
-      clearTimeout(buildTimer);
-      hotTimers.forEach(function (t) { clearTimeout(t); });
+      clearTimeout(buildTimer); clearTimeout(slowTimer);
+      timers.forEach(function (t) { clearTimeout(t); });
       document.removeEventListener('keydown', onKey);
-      if (onMove) document.removeEventListener('mousemove', onMove);
       renderMenu();
-      // Заставка ушла: если это компьютер с узким окном — подсказываем.
       SizeGuard.maybeShow();
     }
     function onKey(e) {
-      if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+      // Пропустить заставку можно с клавиатуры, когда загрузка закончена
+      // или затянулась — но не посреди сборки.
+      if ((finished || w.classList.contains('slow')) && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
         if (e.preventDefault) e.preventDefault();
         leaveSplash();
       }
@@ -1210,7 +1164,9 @@
     copy.id = 'hero-copy';
     copy.appendChild(G.demo ? buildDemoPanel() : buildHeroIntro());
     hero.appendChild(copy);
-    hero.appendChild(G.demo ? buildDemoChart() : buildHeroPath());
+    // Статичный график на главном экране убран: он ничего не объяснял
+    // новичку и занимал полэкрана. Во время «Показа игры» график остаётся.
+    hero.appendChild(G.demo ? buildDemoChart() : buildHeroProgress());
     wrap.appendChild(hero);
 
     wrap.appendChild(blockHead('01', 'Уровень давления',
@@ -1310,6 +1266,7 @@
     var disc = el('div', 'disclaimer');
     disc.textContent = 'Это обучающая модель. Все организации и предложения вымышлены. Приложение не даёт финансовых рекомендаций и не является консультацией.';
     w.appendChild(disc);
+    addTabbar(w, 'menu');
     root.appendChild(w);
     if (keepScroll) {
       // Замки прокрутки снимаем (экран пересобран), но само положение
@@ -1371,6 +1328,8 @@
     if (list.indexOf(G.picked) === -1) G.picked = list[0] || null;
 
     var grid = el('div', 'level-grid');
+    var folded = 0;
+    var narrowList = feature(function () { return window.matchMedia('(max-width: 720px)').matches; }, false);
     list.forEach(function (sc, index) {
       var card = el('button', 'scenario-card' + (sc === G.picked ? ' on' : ''));
       card.setAttribute('aria-label', 'Начать сценарий: ' + sc.title);
@@ -1433,9 +1392,26 @@
         MaxBridge.hapticSelect();
         selectScenario(sc);
       };
+      /* На телефоне длинный список свёрнут: видны первые четыре
+         сценария и выбранный, остальные — по кнопке «Ещё N». */
+      if (narrowList && !G.scAll && index >= 4 && sc !== G.picked) {
+        card.classList.add('sc-folded');
+        folded++;
+      }
       grid.appendChild(card);
     });
     sec.appendChild(grid);
+    if (folded) {
+      var more = el('button', 'ghost-btn sc-more');
+      more.appendChild(el('span', null, 'Ещё ' + folded + ' ' + plural(folded, 'сценарий', 'сценария', 'сценариев')));
+      more.onclick = function () {
+        MaxBridge.haptic('light');
+        G.scAll = true;
+        [].forEach.call(grid.querySelectorAll('.sc-folded'), function (c) { c.classList.remove('sc-folded'); });
+        more.remove();
+      };
+      sec.appendChild(more);
+    }
     return sec;
   }
 
@@ -1456,6 +1432,8 @@
     parent.replaceChild(buildScenarioSection(), old);
     var nameNode = document.getElementById('cta-name');
     if (nameNode) nameNode.textContent = G.picked ? G.picked.title : '—';
+    var hpGo = document.querySelector('.hp-go span');
+    if (hpGo) hpGo.textContent = G.picked ? 'Играть: ' + G.picked.title : 'Выбрать сценарий';
   }
 
   /*
@@ -1581,8 +1559,10 @@
        засечке и прижимается к краю, только если иначе вылезет за полосу. */
     var labels = el('div', 'lvl-labels');
     levels.forEach(function (lv, i) {
-      var b = el('button', 'lvl-label' + (i === current ? ' on' : '') + (lv.cup ? ' cup' : ''));
+      var b = el('button', 'lvl-label' + (i === current ? ' on' : '') + (lv.cup ? ' cup' : '') +
+        (levelLocked(lv.id) ? ' locked' : ''));
       b.type = 'button';
+      if (levelLocked(lv.id)) b.appendChild(icon('lock'));
       b.appendChild(el('span', null, lv.title));
       b.onclick = function () {
         if (G.rolling) return;
@@ -1616,7 +1596,7 @@
 
     var notches = [];
     levels.forEach(function (lv, i) {
-      var n = el('i', 'lvl-notch' + (lv.cup ? ' cup' : ''));
+      var n = el('i', 'lvl-notch' + (lv.cup ? ' cup' : '') + (levelLocked(lv.id) ? ' locked' : ''));
       n.style.left = lvlPos(levelPercent(i, count));
       track.appendChild(n);
       notches.push(n);
@@ -1646,6 +1626,13 @@
 
     var desc = el('div', 'lvl-desc');
     info.appendChild(desc);
+    var lockNote = null;
+    if (levels.some(function (x) { return levelLocked(x.id); })) {
+      lockNote = el('div', 'lvl-lock');
+      lockNote.appendChild(icon('lock'));
+      lockNote.appendChild(el('span', null, '«Адская жизнь» и «Соревнование» закрыты. ' + lockText()));
+      info.appendChild(lockNote);
+    }
 
     var flag = el('div', 'diff-flag lvl-flag');
     var flagIcon = el('span', 'lvl-flag-ic');
@@ -1779,8 +1766,36 @@
      */
     var commitTimer = 0;
 
+    function currentIndex() {
+      var c = 0;
+      levels.forEach(function (x, k) { if (x.id === G.level) c = k; });
+      return c;
+    }
+    function maxOpenIndex() {
+      var m = 0;
+      levels.forEach(function (x, k) { if (!levelLocked(x.id)) m = k; });
+      return m;
+    }
+    var lockTimer = 0;
+    function showLockHint() {
+      if (!lockNote) return;
+      if (!lockNote.classList.contains('on')) MaxBridge.haptic('rigid');
+      lockNote.classList.add('on');
+      clearTimeout(lockTimer);
+      lockTimer = setTimeout(function () { lockNote.classList.remove('on'); }, 4200);
+    }
+
     function commit(i) {
       if (G.rolling) return;
+      if (levelLocked(levels[i].id)) {
+        // Закрытый уровень не выбирается даже на миг: кружок остаётся на
+        // текущем, а под ползунком появляется объяснение. Раньше ползунок
+        // успевал показать «Адскую жизнь», и «Играть» запускало «Начало».
+        clearTimeout(commitTimer); commitTimer = 0;
+        paint(currentIndex());
+        showLockHint();
+        return;
+      }
       paint(i);
       if (levels[i].id === G.level) { clearTimeout(commitTimer); commitTimer = 0; return; }
       clearTimeout(commitTimer);
@@ -1852,6 +1867,9 @@
       frame = 0;
       var p = clamp(pFromX(lastX) + grabDelta, 0, 1);
       var i = nearestIndex(p);
+      // Дальше последнего открытого уровня кружок не едет
+      var top = maxOpenIndex();
+      if (i > top) { i = top; p = Math.min(p, levelPercent(top, count)); showLockHint(); }
       var changed = i !== shown;
       paint(i, magnet(p));
       if (changed) MaxBridge.hapticSelect();
@@ -1979,7 +1997,34 @@
       .sort(function (a, b) { return (a.hard || 0) - (b.hard || 0); });
   }
 
+  /*
+   *  ЗАМОК СЛОЖНЫХ УРОВНЕЙ
+   *
+   *  Новичок не должен сразу попадать в «Адскую жизнь» или соревнование:
+   *  там безопасных ходов нет, и без базовых привычек партия превращается
+   *  в череду проигрышей. Поэтому сначала — две проверочные партии на
+   *  уровнях 1–3, в которых выполнены все условия сценария. Это и есть
+   *  проверка знаний: условия сценария требуют резерва, отсутствия
+   *  просрочек, качества жизни и сил, а не просто денег.
+   */
+  var UNLOCK_RUNS = 2;
+  var UNLOCK_FROM = 4;
+  function passedRuns() {
+    return (Store.data.runs || []).filter(function (r) {
+      return (r.level || 1) < UNLOCK_FROM && r.goal === true;
+    }).length;
+  }
+  function levelLocked(id) {
+    return id >= UNLOCK_FROM && passedRuns() < UNLOCK_RUNS;
+  }
+  function lockText() {
+    var left = Math.max(0, UNLOCK_RUNS - passedRuns());
+    return 'Откроется после ' + UNLOCK_RUNS + ' проверочных партий на уровнях «Начало»–«Испытание», ' +
+      'где выполнены все условия сценария. Осталось: ' + left + '.';
+  }
+
   function setLevel(id) {
+    if (levelLocked(id)) id = 1;
     G.level = id;
     G.picked = null;
     Store.data.level = id;
@@ -2011,6 +2056,8 @@
     }
     var nameNode = document.getElementById('cta-name');
     if (nameNode) nameNode.textContent = G.picked ? G.picked.title : '—';
+    var hpGo = document.querySelector('.hp-go span');
+    if (hpGo) hpGo.textContent = G.picked ? 'Играть: ' + G.picked.title : 'Выбрать сценарий';
   }
 
   /* Выбор — это только выбор. Экран при нём не двигается вовсе:
@@ -2195,7 +2242,9 @@
 
   var KIND_LABELS = {
     temptation: 'соблазн', shock: 'неожиданность', offer: 'предложение',
-    scam: 'осторожно', opportunity: 'возможность', quiet: 'мелочь', social: 'люди'
+    // Мошенничество подписано как обычное предложение: распознать развод
+    // игрок должен сам, по тексту, а не по ярлыку «осторожно».
+    scam: 'предложение', opportunity: 'возможность', quiet: 'мелочь', social: 'люди'
   };
 
   /** Как называется вид события на карточке. */
@@ -2246,7 +2295,7 @@
   function renderHeroVisual() {
     var old = document.querySelector('.hero-visual');
     if (!old || !old.parentNode) return;
-    var next = G.demo ? buildDemoChart() : buildHeroPath();
+    var next = G.demo ? buildDemoChart() : buildHeroProgress();
     old.parentNode.replaceChild(next, old);
   }
 
@@ -2531,23 +2580,78 @@
     stats.appendChild(heroStat('60', 'месяцев в партии'));
     box.appendChild(stats);
 
-    var hmeta = el('div', 'hero-meta');
-    hmeta.appendChild(heroChip('dice', 'Исход зависит от вас и от удачи'));
-    hmeta.appendChild(heroChip('coin', 'Настоящие расчёты'));
-    box.appendChild(hmeta);
-
-    /* Кнопка показа. Рассказать про игру про решения нельзя —
-       решение нужно принять, поэтому здесь сразу дают попробовать. */
-    var show = el('button', 'hero-demo-btn');
-    show.appendChild(icon('play'));
-    var t = el('span', 'hdb-text');
-    t.appendChild(el('b', null, 'Показ игры'));
-    t.appendChild(el('span', 'hdb-sub', 'шесть ходов настоящей партии, прямо здесь'));
-    show.appendChild(t);
-    show.appendChild(icon('arrow', 'hdb-go'));
-    show.onclick = startDemo;
-    box.appendChild(show);
+    /* Как устроена партия — три шага вместо «Показа игры»: новичку
+       важнее понять, что его ждёт, чем смотреть чужие ходы. */
+    var steps = el('ol', 'hero-steps');
+    [
+      ['user', 'Выберите жизнь', 'Сценарий задаёт зарплату, расходы и цель.'],
+      ['clock', '60 месяцев решений', 'Каждый выбор меняет деньги, спокойствие и силы.'],
+      ['chart', 'Разбор партии', 'Видно, что было бы при другом ответе.']
+    ].forEach(function (d, i) {
+      var li = el('li', 'hs-step');
+      var n = el('span', 'hs-n');
+      n.appendChild(icon(d[0]));
+      li.appendChild(n);
+      var tx = el('span', 'hs-tx');
+      tx.appendChild(el('b', null, (i + 1) + '. ' + d[1]));
+      tx.appendChild(el('span', null, d[2]));
+      li.appendChild(tx);
+      steps.appendChild(li);
+    });
+    box.appendChild(steps);
     return box;
+  }
+
+  /** Правая часть главного экрана: прогресс игрока и следующий шаг. */
+  function buildHeroProgress() {
+    var wrap = el('div', 'hero-visual hero-progress');
+    var passed = Math.min(UNLOCK_RUNS, passedRuns());
+    var total = Object.keys(C.concepts).length;
+    var opened = Store.data.concepts.length;
+    var runs = Store.data.runs.length;
+    var best = Store.data.runs.reduce(function (a, r) { return Math.max(a, r.score || 0); }, 0);
+
+    wrap.appendChild(el('div', 'hp-kicker', runs ? 'Ваш прогресс' : 'С чего начать'));
+    var ring = el('div', 'hp-ring-row');
+    var frac = passed / UNLOCK_RUNS;
+    var svgNs = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 64');
+    svg.setAttribute('class', 'hp-ring');
+    svg.setAttribute('aria-hidden', 'true');
+    var len = 2 * Math.PI * 26;
+    [['hp-bg', 1], ['hp-fg', frac]].forEach(function (c) {
+      var ci = document.createElementNS(svgNs, 'circle');
+      ci.setAttribute('cx', '32'); ci.setAttribute('cy', '32'); ci.setAttribute('r', '26');
+      ci.setAttribute('class', c[0]);
+      ci.setAttribute('stroke-dasharray', len.toFixed(1));
+      ci.setAttribute('stroke-dashoffset', (len * (1 - c[1])).toFixed(1));
+      svg.appendChild(ci);
+    });
+    ring.appendChild(svg);
+    var rt = el('div', 'hp-ring-tx');
+    rt.appendChild(el('b', null, passed >= UNLOCK_RUNS ? 'Все уровни открыты' : 'Проверочные партии ' + passed + ' из ' + UNLOCK_RUNS));
+    rt.appendChild(el('span', null, passed >= UNLOCK_RUNS
+      ? '«Адская жизнь» и соревнование доступны'
+      : 'Выполните условия сценария на уровнях 1–3, чтобы открыть «Адскую жизнь» и соревнование'));
+    ring.appendChild(rt);
+    wrap.appendChild(ring);
+
+    var figs = el('div', 'hp-figs');
+    figs.appendChild(poFig(String(runs), plural(runs, 'партия', 'партии', 'партий')));
+    figs.appendChild(poFig(best ? String(best) : '—', 'лучший балл'));
+    figs.appendChild(poFig(opened + '/' + total, 'карточек знаний'));
+    wrap.appendChild(figs);
+
+    var go = el('button', 'primary-btn hp-go');
+    go.appendChild(el('span', null, G.picked ? 'Играть: ' + G.picked.title : 'Выбрать сценарий'));
+    go.appendChild(icon('arrow'));
+    go.onclick = function () {
+      MaxBridge.haptic('medium');
+      if (G.picked) startScenario(G.picked);
+    };
+    wrap.appendChild(go);
+    return wrap;
   }
 
   function heroStat(num, lab) {
@@ -3021,6 +3125,7 @@
     wrap.appendChild(grid);
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
+    addTabbar(w, 'library');
     root.appendChild(w);
     resetScroll();
     if (focusCard) {
@@ -3144,6 +3249,7 @@
   /* ИГРА */
 
   function startScenario(sc) {
+    if (sc && levelLocked(sc.level)) { showLockNote(); return; }
     G.scenario = sc;
     G.animating = false;
     G.startedAt = Date.now();
@@ -3243,9 +3349,30 @@
       var side = el('aside', 'game-side');
 
       // Компактная панель состояния: название, значение, изменение, индикатор.
-      var stats = el('section', 'status-panel');
+      var stats = el('section', 'status-panel' + (Store.data.statusOpen ? '' : ' collapsed'));
       stats.id = 'bars';
-      stats.appendChild(el('div', 'panel-label', 'Состояние'));
+      /* На телефоне состояние стоит над событием и по умолчанию свёрнуто
+         в одну строку: четыре значения видны сразу, а варианты ответа —
+         без прокрутки. Нажатие разворачивает плитки с полосами. */
+      var spHead = el('button', 'panel-label sp-head');
+      spHead.type = 'button';
+      spHead.appendChild(el('span', null, 'Состояние'));
+      var spMore = el('span', 'sp-more');
+      spMore.appendChild(el('span', 'sp-more-t', Store.data.statusOpen ? 'Свернуть' : 'Подробнее'));
+      spMore.appendChild(icon('arrow'));
+      spHead.appendChild(spMore);
+      spHead.setAttribute('aria-expanded', Store.data.statusOpen ? 'true' : 'false');
+      spHead.onclick = function () {
+        var open = stats.classList.contains('collapsed');
+        stats.classList.toggle('collapsed', !open);
+        spHead.setAttribute('aria-expanded', open ? 'true' : 'false');
+        var t = spMore.querySelector('.sp-more-t');
+        if (t) t.textContent = open ? 'Свернуть' : 'Подробнее';
+        Store.data.statusOpen = open;
+        Store.save();
+        MaxBridge.haptic('light');
+      };
+      stats.appendChild(spHead);
       var barsBox = el('div', 'bars bars-4');
       [
         ['money', 'Резерв', 'wallet'],
@@ -3286,6 +3413,9 @@
       stats.appendChild(barsBox);
       side.appendChild(stats);
 
+      // Жизнь: работа, образование, жильё, машина, дорога
+      side.appendChild(buildSidePanel('life-panel', 'Жизнь', 'lf-sub', 'lf-body'));
+
       // Кошелёк и портфель: доступны в любой месяц, а не только по событию
       side.appendChild(buildWalletPanel());
       side.appendChild(buildPortfolioPanel());
@@ -3314,6 +3444,7 @@
     buildMonthStrip();
     refreshWallet();
     refreshPortfolio();
+    refreshLife();
 
     if (G.run.awaiting) {
       // Разгон времени до момента решения — визуальная пауза перед остановкой
@@ -3329,6 +3460,38 @@
     }
   }
 
+  /** Панель «Жизнь»: кем работает игрок, где живёт и сколько едет до работы. */
+  function refreshLife() {
+    var body = document.getElementById('lf-body');
+    if (!body || !G.run) return;
+    var st = G.run.state, L = st.life;
+    body.innerHTML = '';
+    if (!L) return;
+    var sub = document.getElementById('lf-sub');
+    if (sub) sub.textContent = G.scenario ? G.scenario.title : '';
+    var road = L.commute - (L.commute0 || L.commute);
+    var rows = [
+      ['briefcase', 'Работа', L.job, fmt(Math.round(st.income)) + '/мес'],
+      ['book', 'Образование', L.edu, L.eduRank >= 3 ? 'потолок снят' : 'до «' + E.JOB_LADDER[E.jobCap(L.eduRank)] + '»'],
+      ['home', 'Жильё', L.home, null],
+      ['coin', 'Машина', L.car || 'Нет', null],
+      ['clock', 'Дорога', L.commute + ' мин в одну сторону',
+        road > 0 ? 'дольше — силы тают' : road < 0 ? 'короче — сил больше' : null]
+    ];
+    rows.forEach(function (r) {
+      var row = el('div', 'lf-row');
+      var ic = el('span', 'lf-ic');
+      ic.appendChild(icon(r[0]));
+      row.appendChild(ic);
+      var tx = el('div', 'lf-tx');
+      tx.appendChild(el('span', 'lf-lab', r[1]));
+      tx.appendChild(el('span', 'lf-val', r[2]));
+      row.appendChild(tx);
+      if (r[3]) row.appendChild(el('span', 'lf-note' + (/тают/.test(r[3]) ? ' bad' : /больше/.test(r[3]) ? ' good' : ''), r[3]));
+      body.appendChild(row);
+    });
+  }
+
   function updateHud() {
     var st = G.run.state;
     var cash = document.getElementById('hud-cash');
@@ -3342,6 +3505,7 @@
     cash.className = 'hud-cash' + (st.cash < 0 ? ' neg' : '');
 
     var parts = [];
+    parts.push('зарплата ' + fmtShort(st.income) + '/мес');
     parts.push('резерв ' + fmtShort(st.reserve));
     parts.push('продукты ' + fmtShort(st.foodBudget) + '/мес');
     var debt = E.debtBalanceTotal(st);
@@ -3706,6 +3870,11 @@
       debtPaid: Math.round(E.debtBalanceTotal(before) - E.debtBalanceTotal(s) +
         newDebts.reduce(function (a, d) { return a + d.balance; }, 0)),
       refused: (s.stats.creditRefused - before.stats.creditRefused) > 0,
+      // Как решение сразу меняет состояние игрока. Отложенные последствия
+      // и жеребьёвки сюда не входят — они остаются сюрпризом.
+      calm: Math.round((s.calm || 0) - (before.calm || 0)),
+      quality: Math.round((s.quality || 0) - (before.quality || 0)),
+      energy: Math.round((s.energy || 0) - (before.energy || 0)),
       // Ответ банка: сколько просили и сколько на самом деле дадут.
       // Обращение опознаём по счётчику, а не по сравнению объектов:
       // копия состояния создаёт новый объект, и сравнение всегда было бы
@@ -3779,8 +3948,14 @@
         p.mandatory > 0 ? 'out' : 'in', 'alert');
     }
     if (p.food !== 0) {
-      add('продукты ' + fmt(Math.abs(G.run.state.foodBudget + p.food)) + '/мес',
-        p.food > 0 ? 'out' : 'in', 'wallet');
+      // Цвет — сравнение с тем, что тратится сейчас: дороже нынешнего
+      // бюджета — красный, дешевле — зелёный. Разница подписана цифрой,
+      // иначе непонятно, почему «С запасом» красный, а «Экономно» зелёный.
+      // Разница меньше 1% бюджета — это округление пересчёта сумм, а не выбор
+      var same = Math.abs(p.food) < Math.max(100, G.run.state.foodBudget * 0.01);
+      add('продукты ' + fmt(Math.abs(G.run.state.foodBudget + p.food)) + '/мес · ' +
+        (same ? 'как сейчас' : (p.food > 0 ? '+' : '−') + fmt(Math.abs(p.food)) + ' к сейчас'),
+        same ? 'flat' : (p.food > 0 ? 'out' : 'in'), 'wallet');
     }
     if (p.subs !== 0) {
       add('подписки ' + (p.subs > 0 ? '+' : '−') + fmt(Math.abs(p.subs)) + '/мес',
@@ -3802,6 +3977,23 @@
       var c = el('span', 'cost ' + it.cls);
       if (it.ic) c.appendChild(icon(it.ic));
       c.appendChild(el('span', null, it.text));
+      row.appendChild(c);
+    });
+
+    /* Влияние на состояние: спокойствие, жизнь, силы. Раньше вариант
+       «без денежных затрат» выглядел так, будто ничего не меняет, хотя
+       он двигал эти показатели — и игрок узнавал об этом только по
+       панели справа уже после выбора. */
+    // Только на «Начале» и «Развитии»: на сложных уровнях игрок должен
+    // сам предвидеть, как решение скажется на самочувствии.
+    var showState = !!(G.scenario && (G.scenario.level || 1) <= 2);
+    [['calm', 'спокойствие', 'shield'], ['quality', 'жизнь', 'heart'], ['energy', 'силы', 'bolt']].forEach(function (k) {
+      if (!showState) return;
+      var d = p[k[0]];
+      if (!d) return;
+      var c = el('span', 'cost st ' + (d > 0 ? 'st-up' : 'st-down') + ' st-' + k[0]);
+      c.appendChild(icon(k[2]));
+      c.appendChild(el('span', null, k[1] + ' ' + (d > 0 ? '+' : '−') + Math.abs(d)));
       row.appendChild(c);
     });
 
@@ -4098,7 +4290,9 @@
     body.appendChild(res);
 
     /* --- Долги --- */
-    var debts = st.debts || [];
+    // Долг, погашенный до копейки, движок убирает в начале следующего
+    // месяца. До этого он висел в кошельке с нулём — выглядело как баг.
+    var debts = (st.debts || []).filter(function (d) { return d.balance >= 1; });
     if (debts.length) {
       debts.forEach(function (d) {
         var row = el('div', 'wl-row debt');
@@ -4119,11 +4313,17 @@
         pay.appendChild(el('span', null, 'Погасить'));
         pay.disabled = !canTrade() || (st.cash < 500 && st.reserve < 500);
         pay.onclick = function () {
-          var maxCash = Math.min(Math.floor(d.balance), Math.max(0, Math.floor(st.cash)));
+          var maxCash = Math.min(Math.ceil(d.balance), Math.max(0, Math.floor(st.cash)));
           openAmountForm(row, {
             title: 'Погасить: ' + d.label,
             min: Math.min(500, maxCash || 500),
             max: Math.max(500, maxCash),
+            // «Весь долг» гасит остаток до копейки, а не округлённую сумму:
+            // иначе оставались копейки, и кредит висел ещё месяц.
+            // Движок округляет сумму вниз до рубля, поэтому остаток с копейками
+            // гасим округлением вверх: лишнее движок не спишет, он берёт не больше долга.
+            exact: Math.ceil(d.balance) <= st.cash ? Math.ceil(d.balance) : null,
+            exactLabel: 'Весь долг',
             hint: 'Каждый досрочно погашенный рубль убирает проценты, которые на него ещё начислялись бы.',
             confirm: 'Погасить',
             disabled: maxCash < 500,
@@ -4178,13 +4378,33 @@
     slider.setAttribute('aria-label', opt.title);
 
     var amount = parseFloat(slider.value);
-    function render() {
-      amount = Math.max(min, Math.min(max, Math.round(parseFloat(slider.value) || min)));
+    var exact = false;   // сумма задана точно (поле или «весь долг»), а не ползунком
+    var input = el('input', 'af-input');
+    input.type = 'text';
+    input.setAttribute('inputmode', 'numeric');
+    input.setAttribute('aria-label', 'Сумма в рублях');
+    function render(fromInput) {
+      if (!exact) amount = Math.max(min, Math.min(max, Math.round(parseFloat(slider.value) || min)));
       val.textContent = fmt(amount);
+      if (!fromInput) input.value = String(Math.round(amount));
     }
-    slider.oninput = function () { render(); MaxBridge.hapticSelect(); };
+    slider.oninput = function () { exact = false; render(); MaxBridge.hapticSelect(); };
+    input.oninput = function () {
+      var v = parseFloat(String(input.value).replace(/[^\d]/g, ''));
+      if (!(v > 0)) return;
+      exact = true;
+      amount = Math.max(min, Math.min(opt.exact != null ? Math.max(max, opt.exact) : max, v));
+      if (opt.exact != null && amount >= Math.floor(opt.exact)) amount = opt.exact;
+      slider.value = String(Math.min(max, amount));
+      render(true);
+    };
 
     form.appendChild(val);
+    var inRow = el('label', 'af-in-row');
+    inRow.appendChild(el('span', null, 'Сумма'));
+    inRow.appendChild(input);
+    inRow.appendChild(el('span', 'af-rub', '₽'));
+    form.appendChild(inRow);
     form.appendChild(slider);
     var scale = el('div', 'fc-scale');
     scale.appendChild(el('span', null, fmt(min)));
@@ -4192,12 +4412,18 @@
     form.appendChild(scale);
 
     var presets = el('div', 'bf-presets');
-    [['Четверть', Math.round(max * .25)], ['Половина', Math.round(max * .5)], ['Всё', max]]
+    [['Четверть', Math.round(max * .25)], ['Половина', Math.round(max * .5)],
+     opt.exact != null ? [opt.exactLabel || 'Всё', opt.exact, true] : ['Всё', max]]
       .forEach(function (def) {
         if (def[1] < min) return;
         var b = el('button', 'bf-preset');
         b.appendChild(el('span', null, def[0]));
-        b.onclick = function () { slider.value = String(def[1]); render(); MaxBridge.hapticSelect(); };
+        b.onclick = function () {
+          slider.value = String(Math.min(max, def[1]));
+          exact = !!def[2];
+          if (exact) amount = def[1];
+          render(); MaxBridge.hapticSelect();
+        };
         presets.appendChild(b);
       });
     form.appendChild(presets);
@@ -4733,14 +4959,22 @@
     var pad = (hi - lo) * 0.12;
     hi += pad; lo -= pad;
 
-    var W = 620, H = 210, padR = 62, padB = 22, padT = 10;
-    var innerW = W - padR;
-    var step = innerW / candles.length;
-    var bodyW = Math.max(2.5, Math.min(10, step * 0.6));
+    /* Как на биржах (Binance, Bybit): у свечи постоянный шаг, новые свечи
+       прижаты к правому краю, а слева остаётся пустое место, пока истории
+       мало. Раньше четыре свечи растягивались на всю ширину и стояли
+       далеко друг от друга — график выглядел пустым и странным.
+       На телефоне холст уже, чтобы подписи не мельчали при сжатии. */
+    var narrow = feature(function () { return window.matchMedia('(max-width: 720px)').matches; }, false);
+    var W = narrow ? 360 : 620, H = narrow ? 200 : 220, padR = narrow ? 50 : 62, padB = 20, padT = 10;
+    var innerW = W - padR - 6;
+    var SLOTS = narrow ? 28 : 40;
+    var step = innerW / Math.max(candles.length, SLOTS);
+    var bodyW = Math.max(2.2, Math.min(14, step * 0.72));
     var last = candles[candles.length - 1].c;
     var rising = last >= candles[0].o;
+    var shift = innerW - step * candles.length;
 
-    function X(i) { return step * (i + 0.5); }
+    function X(i) { return shift + step * (i + 0.5); }
     function Y(v) { return padT + (H - padT - padB) * (1 - (v - lo) / (hi - lo)); }
 
     var svg = svgEl('svg', {
@@ -4757,6 +4991,8 @@
       svg.appendChild(svgEl('line', {
         x1: 0, x2: innerW, y1: y.toFixed(1), y2: y.toFixed(1), 'class': 'candle-grid'
       }));
+      // Подпись, которую закрыл бы ярлык текущей цены, не рисуем
+      if (Math.abs(y - Y(last)) < 13) return;
       var tx = svgEl('text', { x: W - 6, y: (y + 3.6).toFixed(1), 'class': 'candle-axis' });
       tx.textContent = axisLabel(v);
       svg.appendChild(tx);
@@ -4781,17 +5017,28 @@
       }));
     });
 
-    // Время только по краям отрезка
-    [[0, 'start'], [candles.length - 1, 'end']].forEach(function (pair) {
-      var c = candles[pair[0]];
+    // Время под свечами: три-четыре метки на месте реальных свечей
+    var marks = Math.min(candles.length, narrow ? 3 : 4);
+    var usedM = {}, prevX = -1e9;
+    for (var q = marks - 1; q >= 0; q--) {
+      var ci = marks === 1 ? candles.length - 1 :
+        Math.round(q * (candles.length - 1) / (marks - 1));
+      var c = candles[ci];
+      var xx = X(ci);
+      // Справа налево: самая свежая дата всегда видна, остальные — если
+      // не налезают на соседнюю метку.
+      if (usedM[c.m] || (prevX > -1e9 && prevX - xx < 46)) continue;
+      usedM[c.m] = true;
+      prevX = xx;
+      var anchor = xx > innerW - 18 ? 'end' : (xx < 18 ? 'start' : 'middle');
       var t = svgEl('text', {
-        x: pair[1] === 'start' ? 2 : innerW - 2,
-        y: (H - 6).toFixed(1),
-        'class': 'candle-time', 'text-anchor': pair[1]
+        x: Math.min(innerW, Math.max(0, xx)).toFixed(1),
+        y: (H - 5).toFixed(1),
+        'class': 'candle-time', 'text-anchor': anchor
       });
       t.textContent = MONTHS_SHORT[c.m % 12] + ' ' + (1 + Math.floor(c.m / 12));
       svg.appendChild(t);
-    });
+    }
 
     // Текущая цена: пунктир по всей ширине и ярлык на шкале
     var ly = Y(last);
@@ -4833,7 +5080,7 @@
       var box = svg.getBoundingClientRect();
       if (!box.width) return null;
       var vx = (clientX - box.left) / box.width * W;
-      var i = Math.floor(vx / step);
+      var i = Math.floor((vx - shift) / step);
       return Math.max(0, Math.min(candles.length - 1, i));
     }
 
@@ -5076,7 +5323,7 @@
     var kindLabel = kindName(ev);
 
     var head = el('div', 'sheet-head');
-    var kindChip = el('span', 'kind kind-' + ev.kind);
+    var kindChip = el('span', 'kind kind-' + (ev.kind === 'scam' ? 'offer' : ev.kind));
     kindChip.appendChild(el('i', 'kind-dot'));
     kindChip.appendChild(el('span', null, kindLabel));
     head.appendChild(kindChip);
@@ -5121,7 +5368,7 @@
       overlay.classList.add('in');
       revealSheet(overlay);
     });
-    MaxBridge.haptic(ev.kind === 'shock' || ev.kind === 'scam' ? 'heavy' : 'medium');
+    MaxBridge.haptic(ev.kind === 'shock' ? 'heavy' : 'medium');
 
     // Сначала прогноз, если он есть у события
     if (ev.forecast) {
@@ -5269,7 +5516,10 @@
 
       // Конкретика денег: сколько это стоит прямо сейчас и что тянет за собой.
       // Показывается на всех уровнях — это цена, а не подсказка.
-      var cost = buildCostLine(ch);
+      // У мошенничества подсказок нет ни на каком уровне: цена «оплаты по
+      // ссылке» и потеря спокойствия сразу выдали бы развод. Игрок решает
+      // по тексту, как в жизни, а последствия видит уже после выбора.
+      var cost = (ev.kind === 'scam' || ev.lesson) ? null : buildCostLine(ch);
       if (cost) b.appendChild(cost);
 
       var mark = el('span', 'choice-mark');
@@ -5308,6 +5558,7 @@
     buildMonthStrip();
     refreshWallet();
     refreshPortfolio();
+    refreshLife();
 
     if (G.run.awaiting) {
       // Ход запоминаем сейчас, а не читаем из G в отложенном вызове:
@@ -5355,26 +5606,26 @@
     var W = 1080, PAD = 64;
     var dark = Theme.current() === 'dark';
     var col = {
-      bg: dark ? '#0B0B0D' : '#FFF6E8',
-      card: dark ? '#17171A' : '#FFFFFF',
-      card2: dark ? '#1D1D21' : '#FFF9EF',
-      line: dark ? '#F0EADF' : '#1E1710',
-      hair: dark ? '#3A3A44' : '#EBDCC2',
-      ink: dark ? '#000000' : '#1E1710',
-      txt: dark ? '#F7F4EE' : '#241B10',
-      txt2: dark ? '#D2CDC4' : '#544737',
-      txt3: dark ? '#A09A90' : '#7B6C58',
-      txt4: dark ? '#7B766D' : '#9E8F7B',
-      acc: dark ? '#FFC21A' : '#2F6BE4',
-      accHi: dark ? '#FFD770' : '#1B4CB8',
-      accInk: dark ? '#141008' : '#FFFFFF',
-      gold: '#F5B72E',
-      pos: dark ? '#4ECB8C' : '#0F9A66',
-      neg: dark ? '#FF5A4E' : '#E0554A',
-      warn: dark ? '#FFC21A' : '#D9930B',
-      dot: dark ? 'rgba(255,255,255,.09)' : 'rgba(150,112,52,.14)'
+      bg: dark ? '#000000' : '#F5F5F7',
+      card: dark ? '#1C1C1E' : '#FFFFFF',
+      card2: dark ? '#232325' : '#FBFBFD',
+      line: dark ? '#2C2C2E' : '#E5E5EA',
+      hair: dark ? '#3A3A3C' : '#E5E5EA',
+      ink: dark ? '#000000' : '#E5E5EA',
+      txt: dark ? '#F5F5F7' : '#1D1D1F',
+      txt2: dark ? '#D1D1D6' : '#424245',
+      txt3: dark ? '#A1A1A6' : '#6E6E73',
+      txt4: dark ? '#8D8D93' : '#86868B',
+      acc: dark ? '#2997FF' : '#0071E3',
+      accHi: dark ? '#5EB0FF' : '#0066CC',
+      accInk: '#FFFFFF',
+      gold: '#FFCC00',
+      pos: dark ? '#30D158' : '#248A3D',
+      neg: dark ? '#FF453A' : '#E3342A',
+      warn: dark ? '#FF9F0A' : '#C25E00',
+      dot: 'rgba(0,0,0,0)'
     };
-    var FONT = '"Nunito","Segoe UI",system-ui,-apple-system,sans-serif';
+    var FONT = '-apple-system,"SF Pro Display",Inter,"Segoe UI",system-ui,sans-serif';
 
     // Измерения делаем на черновом холсте: высоту картинки нельзя задать,
     // пока не известно, во сколько строк ляжет фраза вывода.
@@ -6058,6 +6309,7 @@
 
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
+    addTabbar(w, 'achievements');
     root.appendChild(w);
     resetScroll();
   }
@@ -6098,6 +6350,7 @@
       wrap.appendChild(empty);
       wrap.appendChild(backBtn('В меню'));
       w.appendChild(wrap);
+      addTabbar(w, 'history');
       root.appendChild(w);
       resetScroll();
       return;
@@ -6149,6 +6402,7 @@
 
     wrap.appendChild(backBtn('В меню'));
     w.appendChild(wrap);
+    addTabbar(w, 'history');
     root.appendChild(w);
     resetScroll();
   }
@@ -6214,15 +6468,33 @@
       table.appendChild(head);
 
       rows.forEach(function (r, i) {
-        var mine = r.playerId === me.id;
+        var mine = !!r.me || r.playerId === 'me' || r.playerId === me.id;
         var row = el('div', 'lead-row' + (mine ? ' mine' : '') + (i < 3 ? ' top top-' + (i + 1) : ''));
         row.appendChild(el('span', 'lead-c c0 lead-place', String(i + 1)));
 
         var who = el('span', 'lead-c c1 lead-who');
-        who.appendChild(el('span', 'lw-name', r.name || 'Аноним'));
-        who.appendChild(el('span', 'lw-sub', G.leadersTab === 'cup'
+        // Аватарка из профиля MAX; у анонимных и без фото — нейтральный кружок
+        var ava = el('span', 'lw-ava' + (r.anonymous ? ' anon' : ''));
+        if (r.avatar && !r.anonymous && /^https:\/\//.test(r.avatar)) {
+          var im = el('img');
+          im.src = r.avatar;
+          im.alt = '';
+          im.setAttribute('referrerpolicy', 'no-referrer');
+          im.setAttribute('loading', 'lazy');
+          im.onerror = function () { im.remove(); ava.textContent = String(r.name || '?').charAt(0).toUpperCase(); };
+          ava.appendChild(im);
+        } else if (r.anonymous) {
+          ava.appendChild(icon('user'));
+        } else {
+          ava.textContent = String(r.name || '?').charAt(0).toUpperCase();
+        }
+        who.appendChild(ava);
+        var wt = el('span', 'lw-txt');
+        wt.appendChild(el('span', 'lw-name', (r.name || 'Аноним') + (mine ? ' · вы' : '')));
+        wt.appendChild(el('span', 'lw-sub', G.leadersTab === 'cup'
           ? ('оценка ' + (r.grade || '—'))
           : (r.title || 'сценарий')));
+        who.appendChild(wt);
         row.appendChild(who);
 
         row.appendChild(el('span', 'lead-c c2 lead-score', String(r.score)));
@@ -6232,6 +6504,35 @@
         table.appendChild(row);
       });
       wrap.appendChild(table);
+    }
+
+    /* --- Приватность: «Анонимно» (только в MAX, где имя берётся из профиля) --- */
+    if (me.external && window.FylPrivacy) {
+      var priv = el('section', 'lead-privacy');
+      var lab = el('label', 'lp-row');
+      var lpTx = el('span', 'lp-tx');
+      lpTx.appendChild(el('b', null, 'Анонимно'));
+      lpTx.appendChild(el('span', null, 'Ваше имя и аватарка из MAX не будут видны другим в таблице лидеров. Результаты при этом засчитываются.'));
+      lab.appendChild(lpTx);
+      var sw = el('input', 'ios-switch');
+      sw.type = 'checkbox';
+      sw.checked = window.FylPrivacy.get();
+      sw.setAttribute('aria-label', 'Скрыть имя и аватарку в таблице лидеров');
+      sw.onchange = function () {
+        var want = sw.checked;
+        sw.disabled = true;
+        MaxBridge.haptic('light');
+        window.FylPrivacy.set(want).then(function () {
+          renderLeaders(G.leadersTab);
+        }, function () {
+          sw.checked = !want;
+          sw.disabled = false;
+          Fail.report('«Анонимно»', new Error('настройка не сохранилась, проверьте интернет и попробуйте ещё раз'));
+        });
+      };
+      lab.appendChild(sw);
+      priv.appendChild(lab);
+      wrap.appendChild(priv);
     }
 
     /* --- Как вас подписывать --- */
@@ -6272,7 +6573,9 @@
     acts.appendChild(back);
     var cup = cupScenario();
     if (cup) {
-      var go = el('button', 'primary-btn');
+      var cupLocked = levelLocked(cup.level);
+      var go = el('button', 'primary-btn' + (cupLocked ? ' is-locked' : ''));
+      if (cupLocked) go.appendChild(icon('lock'));
       go.appendChild(el('span', null, 'Играть соревнование'));
       go.appendChild(icon('arrow'));
       go.onclick = function () { MaxBridge.haptic('medium'); startScenario(cup); };
@@ -6281,6 +6584,7 @@
     wrap.appendChild(acts);
 
     w.appendChild(wrap);
+    addTabbar(w, 'leaders');
     root.appendChild(w);
     resetScroll();
   }
@@ -7641,6 +7945,32 @@
     });
   }
 
+  /** Окно «уровень пока закрыт»: что сделать, чтобы открыть. */
+  function showLockNote() {
+    var wrap = el('div', 'modal-wrap');
+    var m = el('div', 'modal');
+    var k = el('div', 'modal-kicker');
+    k.appendChild(icon('lock'));
+    k.appendChild(el('span', null, 'уровень закрыт'));
+    m.appendChild(k);
+    m.appendChild(el('h3', 'modal-title', 'Сначала — две проверочные партии'));
+    m.appendChild(el('p', 'modal-text', lockText()));
+    m.appendChild(el('p', 'modal-text', 'Выполненные условия сценария — это и есть проверка: резерв, платежи без просрочек, нормальное качество жизни и силы. Проверено — значит, можно в «Адскую жизнь» и соревнование.'));
+    var close = el('button', 'primary-btn');
+    close.appendChild(el('span', null, 'Понятно'));
+    close.onclick = function () {
+      wrap.classList.remove('in');
+      lockScroll(false);
+      setTimeout(function () { wrap.remove(); }, 220);
+    };
+    m.appendChild(close);
+    wrap.appendChild(m);
+    wrap.onclick = function (e) { if (e.target === wrap) close.onclick(); };
+    document.body.appendChild(wrap);
+    lockScroll(true);
+    requestAnimationFrame(function () { wrap.classList.add('in'); });
+  }
+
   function showConceptModal(id) {
     var c = C.concepts[id];
     var wrap = el('div', 'modal-wrap');
@@ -8102,7 +8432,7 @@
     document.body.dataset.platform = MaxBridge.platform;
   };
   Store.load();
-  if (Store.data.level) G.level = Store.data.level;
+  if (Store.data.level) G.level = levelLocked(Store.data.level) ? 1 : Store.data.level;
 
   /*
    *  Определение раскладки
@@ -8593,7 +8923,7 @@
     if (param && /^sc_/.test(param)) {
       var id = param.slice(3).replace(/_/g, '-');
       var sc = C.scenarios.filter(function (x) { return x.id === id; })[0];
-      if (sc) { startScenario(sc); SizeGuard.maybeShow(); return; }
+      if (sc && !levelLocked(sc.level)) { startScenario(sc); SizeGuard.maybeShow(); return; }
     }
     // Заставка показывается только при обычном заходе: диплинк ведёт прямо в партию.
     renderSplash();

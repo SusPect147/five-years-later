@@ -65,7 +65,7 @@ function safeEqual(a: string, b: string) {
   return diff === 0;
 }
 
-type MaxUser = { user_id: number; name?: string; username?: string; start_param?: string };
+type MaxUser = { user_id: number; name?: string; username?: string; photo_url?: string; start_param?: string };
 
 /*
  * Почему подпись не сошлась — самая частая причина молчаливого 401.
@@ -161,10 +161,13 @@ function normalizeUser(u: any): MaxUser | null {
     .filter((x) => typeof x === 'string' && x.trim())
     .join(' ')
     .trim();
+  // Аватарка: только https-ссылка разумной длины, иначе не храним вовсе.
+  const photo = typeof u.photo_url === 'string' && /^https:\/\/[^\s"'<>]{1,300}$/.test(u.photo_url) ? u.photo_url : undefined;
   return {
     user_id: id,
     name: fullName || (typeof u.name === 'string' ? u.name : '') || (u.username ? String(u.username) : ''),
     username: typeof u.username === 'string' && u.username ? u.username : undefined,
+    photo_url: photo,
   };
 }
 
@@ -277,11 +280,12 @@ async function getPlayer(user: MaxUser) {
         max_user_id: user.user_id,
         name: String(user.name ?? '').slice(0, 64),
         username: user.username ? String(user.username).slice(0, 64) : null,
+        photo_url: user.photo_url ?? null,
         last_seen_at: new Date().toISOString(),
       },
       { onConflict: 'max_user_id' },
     )
-    .select('id, banned, name, ref_code, referred_by, referral_qualified_at')
+    .select('id, banned, name, anonymous, ref_code, referred_by, referral_qualified_at')
     .single();
   if (error) throw new Error('player: ' + error.message);
   return data;
@@ -536,19 +540,32 @@ async function bumpEventStats(scenarioId: string, actions: any[]) {
 async function leaderboard(body: any) {
   const cupOnly = !!body.cup;
   const limit = Math.min(100, Math.max(1, Number(body.limit) || 50));
+  // Подпись необязательна: таблица публичная. Но если игрок подписан,
+  // помечаем его строки флагом me — без того, чтобы раздавать всем
+  // настоящие id пользователей MAX.
+  let viewer: MaxUser | null = null;
+  if (body.launch_params) {
+    try { viewer = await verifyLaunchParams(String(body.launch_params)); } catch { viewer = null; }
+  }
   const { data, error } = await db
     .from('best_scores')
-    .select('score, net_worth, grade, cup, scenario_id, achieved_at, run_id, players(max_user_id, name)')
+    .select('score, net_worth, grade, cup, scenario_id, achieved_at, run_id, players(max_user_id, name, photo_url, anonymous)')
     .eq('cup', cupOnly)
     .order('score', { ascending: false })
     .order('achieved_at', { ascending: true })
     .limit(limit);
   if (error) throw new Error('leaderboard: ' + error.message);
 
-  const rows = (data ?? []).map((r: any) => ({
+  const rows = (data ?? []).map((r: any) => {
+    const anon = !!r.players?.anonymous;
+    const me = !!viewer && Number(r.players?.max_user_id) === viewer.user_id;
+    return {
     id: r.run_id,
-    playerId: String(r.players?.max_user_id ?? ''),
-    name: r.players?.name || 'Аноним',
+    playerId: me ? 'me' : '',
+    me,
+    anonymous: anon,
+    name: anon ? 'Аноним' : (r.players?.name || 'Игрок'),
+    avatar: anon ? null : (r.players?.photo_url || null),
     scenarioId: r.scenario_id,
     level: null,
     cup: r.cup,
@@ -556,7 +573,8 @@ async function leaderboard(body: any) {
     netWorth: r.net_worth == null ? null : Number(r.net_worth),
     grade: r.grade,
     at: r.achieved_at,
-  }));
+    };
+  });
   return json({ ok: true, rows });
 }
 
@@ -571,7 +589,7 @@ async function getProgress(user: MaxUser) {
   ]);
   return json({
     ok: true,
-    player: { id: String(user.user_id), name: player.name },
+    player: { id: String(user.user_id), name: player.name, anonymous: !!player.anonymous },
     progress: progress ?? { concepts: [], scenarios_played: [], runs_count: 0 },
     best: best ?? [],
     stats: stats ?? null,
@@ -613,6 +631,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'submit') return await submitRun(user, body);
+    if (action === 'privacy') {
+      // «Анонимно»: имя и аватарка не показываются в таблице лидеров.
+      const player = await getPlayer(user);
+      const anonymous = !!body.anonymous;
+      const { error } = await db.from('players').update({ anonymous }).eq('id', player.id);
+      if (error) throw new Error('privacy: ' + error.message);
+      return json({ ok: true, anonymous });
+    }
     if (action === 'progress') return await getProgress(user);
     return json({ error: 'unknown_action' }, 400);
   } catch (e) {
