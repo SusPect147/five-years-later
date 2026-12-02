@@ -316,7 +316,49 @@
     return densify(base, months || 60);
   }
 
-  function scenario(def) { SCENARIOS.push(def); return def; }
+  /*
+   *  Кто герой сценария. Отсюда сборщик партии знает, что «Школа ребёнка»
+   *  уместна в «Родился ребёнок» и неуместна в «Первой зарплате», а
+   *  «Питомец заболел» — только там, где питомец есть. Чего здесь нет,
+   *  движок угадывает по названию (Engine.scenarioProfile).
+   */
+  var PROFILES = {
+    'l1-first-salary':    { kids: false, student: false, partner: false },
+    'l1-student':         { kids: false, student: true, home: 'room' },
+    'l1-shared-flat':     { kids: false, home: 'rent' },
+    'l1-parents-home':    { kids: false, home: 'parents' },
+    'l1-first-car':       { car: true, kids: false },
+    'l1-first-job-intern':{ kids: false, student: true },
+    'l1-roommates':       { kids: false, home: 'room' },
+    'l1-pet':             { pet: true, kids: false },
+    'l1-after-service':   { kids: false, student: false },
+    'l2-big-purchase':    { car: false },
+    'l2-family-start':    { partner: true, kids: false },
+    'l2-wedding':         { partner: true, kids: false },
+    'l2-baby':            { kids: true, partner: true },
+    'l2-car-upgrade':     { car: false },
+    'l2-mortgage-start':  { home: 'rent' },
+    'l2-mortgage-pay':    { home: 'mortgage' },
+    'l2-parents-flat':    { home: 'rent' },
+    'l2-partner-debt':    { partner: true },
+    'l2-second-education':{ student: true },
+    'l3-single-income':   { kids: true, partner: true },
+    'l3-city-crisis':     { kids: true, partner: true },
+    'l3-divorce':         { partner: false, kids: false },
+    'l3-mortgage-jobless':{ home: 'mortgage' },
+    'l4-sole-parent':     { kids: true, partner: false },
+    'l4-rent-and-child':  { kids: true },
+    'l4-eviction':        { home: 'rent' },
+    'l4-winter':          { home: 'own' },
+    'l4-small-town':      { home: 'own' },
+    'cup-inheritance':    { kids: false }
+  };
+
+  function scenario(def) {
+    if (!def.profile && PROFILES[def.id]) def.profile = PROFILES[def.id];
+    SCENARIOS.push(def);
+    return def;
+  }
 
   /* УРОВЕНЬ 1 — начало пути. Небольшие суммы, прощающие ошибки. */
 

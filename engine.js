@@ -561,6 +561,48 @@
   /** Выше какой ступени не пустит образование: без диплома руководить не возьмут. */
   function jobCap(eduRank) { return [2, 3, 4, 5][Math.max(0, Math.min(3, eduRank))]; }
 
+  /*
+   *  ПРОФИЛЬ СЦЕНАРИЯ
+   *
+   *  Кто герой партии: есть ли дети, питомец, машина, где живёт, учится ли.
+   *  Раньше пул событий об этом ничего не знал, и «Школа ребёнка» выпадала
+   *  студенту, а «Питомец заболел» — человеку без питомца. Теперь у события
+   *  может быть fit — набор условий профиля, — и сборщик партии берёт в неё
+   *  только те события, что про жизнь этого героя.
+   *
+   *  Профиль задаётся в сценарии полем profile; чего там нет, угадывается по
+   *  названию и описанию — так же, как раньше угадывалась работа и жильё.
+   */
+  function scenarioProfile(scenario) {
+    var P = scenario.profile || {};
+    // Угадываем только по русским названию и описанию: в латинском id
+    // «car» прячется внутри «career» и «caregiver».
+    var t = (scenario.title + ' ' + (scenario.tagline || '')).toLowerCase();
+    var L = (scenario.start && scenario.start.life) || {};
+    var home = P.home || (/живу с родител/.test(t) ? 'parents'
+      : /ипотек/.test(t) ? 'mortgage' : /комнат/.test(t) ? 'room' : 'rent');
+    return {
+      kids: P.kids != null ? !!P.kids : /реб[её]н/.test(t),
+      pet: P.pet != null ? !!P.pet : /собак|кошк|питом/.test(t),
+      car: P.car != null ? !!P.car : (L.car != null ? !!L.car : /машин|авто/.test(t)),
+      student: P.student != null ? !!P.student : /студент|учёб|учеб|стажировк/.test(t),
+      home: home,
+      partner: P.partner != null ? !!P.partner : /семь|свадьб|партн/.test(t)
+    };
+  }
+
+  /** Подходит ли событие герою: все условия fit совпадают с профилем. */
+  function fitsProfile(ev, profile) {
+    var fit = ev && ev.fit;
+    if (!fit || !profile) return true;
+    for (var k in fit) {
+      if (!fit.hasOwnProperty(k)) continue;
+      var want = fit[k], have = profile[k];
+      if (Array.isArray(want) ? want.indexOf(have) === -1 : want !== have) return false;
+    }
+    return true;
+  }
+
   function makeLife(scenario) {
     var st = scenario.start, L = st.life || {};
     var t = (scenario.id + ' ' + scenario.title + ' ' + (scenario.tagline || '')).toLowerCase();
@@ -569,9 +611,10 @@
     var level = L.jobLevel != null ? L.jobLevel
       : student ? 0 : inc < 45000 ? 1 : inc < 85000 ? 2 : inc < 130000 ? 3 : 4;
     var eduRank = L.eduRank != null ? L.eduRank : student ? 1 : inc < 55000 ? 1 : 2;
-    var car = L.car != null ? !!L.car : /машин|авто|car/.test(t);
-    var home = L.home || (/родител|parent/.test(t) ? 'С родителями'
-      : /ипотек|mortgage/.test(t) ? 'Квартира в ипотеке' : 'Съёмная квартира');
+    var prof = scenarioProfile(scenario);
+    var car = L.car != null ? !!L.car : prof.car;
+    var home = L.home || ({ parents: 'С родителями', mortgage: 'Квартира в ипотеке', own: 'Своя квартира',
+      room: 'Комната в общей квартире' })[prof.home] || 'Съёмная квартира';
     var commute = L.commute != null ? L.commute : (car ? 30 : 50);
     return {
       job: L.job || JOB_LADDER[level], jobLevel: level,
@@ -626,6 +669,8 @@
 
       // Работа, образование, жильё, машина и дорога — см. makeLife
       life: makeLife(scenario),
+      // Кто герой: дети, питомец, учёба — читают условия событий
+      profile: scenarioProfile(scenario),
 
       // Накопительный счёт: остаток, минимальный остаток текущего месяца
       // (по нему считается процент) и отметка о снятии.
@@ -735,6 +780,45 @@
     var income = (s && s.income) || SCALE_BASE_INCOME;
     var k = Math.max(0.55, Math.min(2.2, income / SCALE_BASE_INCOME));
     return Math.round(base * k / 500) * 500;
+  }
+
+  /**
+   * Сколько прибавки к доходу дойдёт на самом деле.
+   *
+   * Рост имеет убывающую отдачу (см. incomeDelta). Раньше событие писало
+   * «+31 000 ₽/мес», а начислялось +20 150: текст знал одну цифру, движок —
+   * другую. Теперь обе берутся отсюда: и списание, и подпись в событии.
+   */
+  function incomeGain(s, delta) {
+    if (delta > 0 && s && s._baseIncome > 0) {
+      var ratio = s.income / s._baseIncome;
+      var damp = ratio >= 2.4 ? 0.3 : ratio >= 1.9 ? 0.45 : ratio >= 1.5 ? 0.65 : ratio >= 1.25 ? 0.85 : 1;
+      return delta * damp;
+    }
+    return delta;
+  }
+
+  function groupDigits(n) {
+    var v = Math.round(Math.abs(n));
+    // Узкий неразрывный пробел — как во всех суммах интерфейса
+    return (n < 0 ? '−' : '') + String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  /**
+   * Суммы в тексте события.
+   *   {N}   — сумма N, масштабированная под доход (как sum() в событиях);
+   *   {+N}  — прибавка к доходу: масштаб и убывающая отдача, ровно столько,
+   *           сколько начислит incomeDelta(sum(s, N));
+   *   {+=N} — прибавка без масштаба: столько, сколько начислит incomeDelta(N).
+   */
+  function fillText(s, str) {
+    if (str == null) return str;
+    return String(str).replace(/\{(\+=|\+)?(\d{3,})\}/g, function (all, mode, n) {
+      n = +n;
+      if (mode === '+=') return groupDigits(incomeGain(s, n));
+      if (mode === '+') return groupDigits(incomeGain(s, scaleAmount(s, n)));
+      return groupDigits(scaleAmount(s, n));
+    });
   }
 
   var api = {
@@ -971,12 +1055,10 @@
      * повышений подряд превращают доход в неограниченно растущую величину,
      * и любая партия перестаёт быть про выбор.
      */
-    incomeDelta: function (s, delta) {
-      if (delta > 0 && s._baseIncome > 0) {
-        var ratio = s.income / s._baseIncome;
-        var damp = ratio >= 2.4 ? 0.3 : ratio >= 1.9 ? 0.45 : ratio >= 1.5 ? 0.65 : ratio >= 1.25 ? 0.85 : 1;
-        delta *= damp;
-      }
+    incomeDelta: function (s, delta, passive) {
+      // passive — доход не от работы (аренда, доля в деле): у него нет
+      // убывающей отдачи, и снимается он ровно тем, что был начислен.
+      if (!passive) delta = incomeGain(s, delta);
       var before = s.income;
       s.income += delta;
       if (s.income < 0) s.income = 0;
@@ -1022,7 +1104,12 @@
       }
       if (patch.job) L.job = patch.job;
       if (patch.home) { L.home = patch.home; api.note(s, 'Жильё: ' + L.home, 0, 'info'); }
-      if (patch.car !== undefined) { L.car = patch.car; if (patch.car) api.note(s, 'Своя машина', 0, 'info'); }
+      if (patch.car !== undefined) {
+        L.car = patch.car;
+        // Машина одна: события про ремонт и аварии смотрят на has_car.
+        s.flags.has_car = !!patch.car;
+        if (patch.car) api.note(s, 'Своя машина', 0, 'info');
+      }
       if (patch.commute != null) L.commute = Math.max(5, Math.round(patch.commute));
       return L;
     },
@@ -1077,6 +1164,8 @@
     /** Метка: что игрок уже сделал. Читается условиями других событий. */
     flag: function (s, key, value) {
       s.flags[key] = value === undefined ? true : value;
+      // Купленная или проданная по событию машина видна и в панели «Жизнь».
+      if (key === 'has_car' && s.life) s.life.car = s.flags[key] ? (s.life.car || 'Своя машина') : null;
     },
 
     /** Закрыть событие: решение сделало его невозможным. */
@@ -1100,8 +1189,11 @@
       s.stats.gambles++;
       if (picked.good) s.stats.luckyBreaks++;
       if (picked.bad) s.stats.badBreaks++;
-      s.outcomes.push({ month: s.month, event: eventId, label: picked.label, good: !!picked.good });
-      api.note(s, picked.label, 0, picked.good ? 'good' : picked.bad ? 'bad' : 'info');
+      // Подпись исхода считается в момент жеребьёвки: «+{+21000}» — это
+      // ровно та прибавка, которую начислит эффект исхода ниже.
+      var label = typeof picked.label === 'function' ? picked.label(s, EngineExport) : fillText(s, picked.label);
+      s.outcomes.push({ month: s.month, event: eventId, label: label, good: !!picked.good });
+      api.note(s, label, 0, picked.good ? 'good' : picked.bad ? 'bad' : 'info');
       if (picked.effect) picked.effect(s, api, EngineExport);
       return picked;
     },
@@ -1642,6 +1734,15 @@
     var used = {};
     var months = scenario.months;
     var mainByMonth = {};   // месяц -> массив кандидатов (в порядке предпочтения)
+    var profile = scenarioProfile(scenario);
+    var levelTag = scenario.level === 1 ? 'easy' : scenario.level >= 3 ? 'hard' : 'mid';
+    /* Событие по уровню: метки easy/mid/hard говорят, для какого давления
+       оно написано. Без метки — подходит любому уровню. */
+    function levelFits(ev) {
+      var tags = ev.tags || [];
+      var hasLevel = tags.indexOf('easy') !== -1 || tags.indexOf('mid') !== -1 || tags.indexOf('hard') !== -1;
+      return !hasLevel || tags.indexOf(levelTag) !== -1;
+    }
 
     function addMain(month, ev, id) {
       if (!ev || month == null || month < 0 || month >= months) return;
@@ -1669,6 +1770,7 @@
         // связаны в одну историю и в чужой партии повисли бы без начала.
         if (ev.cup) return false;
         if ((ev.tags || []).indexOf('random') !== -1) return false;
+        if (!fitsProfile(ev, profile)) return false;
         if (slot.kind && ev.kind !== slot.kind) return false;
         if (!slot.tags || !slot.tags.length) return true;
         return (ev.tags || []).some(function (t) { return slot.tags.indexOf(t) !== -1; });
@@ -1687,6 +1789,18 @@
          крупной ситуации в пуле не нашлось вовсе. */
       var strong = candidates.filter(function (id) { return !pool[id].filler; });
       if (strong.length) candidates = strong;
+      /* И по уровню: «Уйти в своё дело» с накоплениями и клиентами — история
+         для «Испытания», а не для первой зарплаты. Событие чужого уровня
+         берём, только если своего не нашлось вовсе. */
+      var ownLevel = candidates.filter(function (id) { return levelFits(pool[id]); });
+      if (ownLevel.length) candidates = ownLevel;
+      /* Слот «мошенники» — это встреча с самим мошенником, а не продолжение
+         чужой истории про возврат денег: такое продолжение появляется только
+         после обмана и в остальных партиях оставило бы слот пустым. */
+      if (slot.tags && slot.tags.indexOf('scam') !== -1) {
+        var scams = candidates.filter(function (id) { return pool[id].kind === 'scam'; });
+        if (scams.length) candidates = scams;
+      }
 
       var pick = shuffle(candidates, rnd)[0];
       var repeated = !!used[pick];
@@ -1719,7 +1833,6 @@
      * Очередь перемешивается и проходится по кругу — так за пять лет
      * повторы неизбежны, но идут не подряд.
      */
-    var levelTag = scenario.level === 1 ? 'easy' : scenario.level >= 3 ? 'hard' : 'mid';
     function fillerOk(id) {
       var ev = pool[id];
       if (!ev) return false;
@@ -1731,8 +1844,8 @@
       var tags = ev.tags || [];
       if (tags.indexOf('random') !== -1) return false;
       if (id === 'buy-groceries') return false;
-      var hasLevel = tags.indexOf('easy') !== -1 || tags.indexOf('mid') !== -1 || tags.indexOf('hard') !== -1;
-      return !hasLevel || tags.indexOf(levelTag) !== -1;
+      if (!fitsProfile(ev, profile)) return false;
+      return levelFits(ev);
     }
     var fillerPool = Object.keys(pool).filter(fillerOk);
     if (!fillerPool.length) fillerPool = Object.keys(pool).filter(function (id) {
@@ -1769,7 +1882,7 @@
       if (drawFor(scenario.id, seed, 'inter-' + im, 'p') >= INTERSTITIAL_CHANCE) continue;
 
       var pool2 = RANDOM_KINDS.filter(function (k) {
-        return pool[k.id] && (k.max == null || (counts[k.id] || 0) < k.max);
+        return pool[k.id] && fitsProfile(pool[k.id], profile) && (k.max == null || (counts[k.id] || 0) < k.max);
       });
       if (!pool2.length) continue;
       // Недавно встречавшиеся ситуации временно выбывают из розыгрыша,
@@ -2223,6 +2336,10 @@
     // Масштаб сумм под доход сценария. Нужен и интерфейсу: он подставляет
     // те же суммы в текст события, чтобы цифра в тексте и списание совпадали.
     scaleAmount: scaleAmount,
+    incomeGain: incomeGain,
+    fillText: fillText,
+    scenarioProfile: scenarioProfile,
+    fitsProfile: fitsProfile,
     hashSeed: hashSeed,
     mulberry32: mulberry32,
     round2: round2,

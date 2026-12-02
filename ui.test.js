@@ -197,6 +197,30 @@ var documentStub = {
 };
 
 var storageData = {};
+
+/* Тест детерминирован: случайные seed партий и «случайный сценарий»
+   берутся из своего генератора, а часы идут ровными шагами. Иначе
+   партия то доигрывалась, то заканчивалась проигрышем, и число проверок
+   менялось от запуска к запуску. */
+var rngState = +(process.env.UI_SEED || 20260214);
+var seededMath = Object.create(Math);
+seededMath.random = function () {
+  rngState |= 0; rngState = rngState + 0x6D2B79F5 | 0;
+  var t = Math.imul(rngState ^ rngState >>> 15, 1 | rngState);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+var clockNow = Date.UTC(2026, 1, 14, 12, 0, 0);
+function FixedDate() {
+  var args = Array.prototype.slice.call(arguments);
+  if (!(this instanceof FixedDate)) return new Date(clockNow).toString();
+  return args.length ? new (Function.prototype.bind.apply(Date, [null].concat(args)))() : new Date(clockNow);
+}
+FixedDate.prototype = Date.prototype;
+FixedDate.now = function () { clockNow += 250; return clockNow; };
+FixedDate.UTC = Date.UTC;
+FixedDate.parse = Date.parse;
+
 var sandbox = {
   console: console,
   document: documentStub,
@@ -218,8 +242,8 @@ var sandbox = {
   innerHeight: 900,
   confirm: function () { return true; },
   alert: function () {},
-  Math: Math,
-  Date: Date,
+  Math: seededMath,
+  Date: FixedDate,
   JSON: JSON,
   Set: Set,
   Object: Object,
@@ -385,19 +409,19 @@ while (byClass(appNode, 'sheet').length && guard++ < 400) {
   flush(10);
 }
 ok('партия завершилась без зависаний', guard < 400, 'итераций ' + guard);
-var endedByGameOver = byClass(appNode, 'verdict-goal').length === 0 && /Игра окончена/.test(appNode.textContent);
+var endedByGameOver = /Игра окончена/.test(appNode.textContent);
 ok('партия дошла до отчёта или проигрыша', byClass(appNode, 'report').length === 1 || endedByGameOver);
 
 if (!endedByGameOver) {
   console.log('\n=== Отчёт ===');
 ok('отчёт отрисован', byClass(appNode, 'report').length === 1);
-ok('итоговая цифра показана', byClass(appNode, 'verdict-num').length === 1);
-ok('итог — непустое число',
-  /\d/.test((byClass(appNode, 'verdict-num')[0] || { textContent: '' }).textContent));
-ok('статус цели показан', byClass(appNode, 'verdict-goal').length === 1);
+ok('итоговый балл показан', byClass(appNode, 'score-num').length === 1);
+ok('балл — непустое число',
+  /\d/.test((byClass(appNode, 'score-num')[0] || { textContent: '' }).textContent));
+ok('условия сценария показаны', byClass(appNode, 'requirements').length >= 1);
 ok('график построен', byClass(appNode, 'chart').length === 1);
-ok('линия графика есть', byClass(appNode, 'chart-line').length === 1);
-ok('альтернативная линия есть', byClass(appNode, 'chart-alt').length === 1);
+ok('линия своей партии есть', byClass(appNode, 'ln-mine').length === 1);
+ok('альтернативная линия есть', byClass(appNode, 'ln-alt').length === 1);
 ok('блок альтернативной истории есть', byClass(appNode, 'counterfactual').length === 1);
 ok('разница по деньгам показана', byClass(appNode, 'cf-delta').length === 1);
 ok('диаграмма потоков есть', byClass(appNode, 'flows').length === 1);
@@ -441,6 +465,32 @@ try { saved = JSON.parse(storageData['fin-sim-progress-v1'] || '{}'); } catch (e
     }
   }
 
+console.log('\n=== Продолжение незаконченной партии ===');
+try {
+  // Начинаем партию, делаем один ход и «закрываем приложение»
+  appNode.innerHTML = '';
+  appNode.children = [];
+  run('ui.js');
+  flush();
+  var rc0 = byClass(appNode, 'scenario-card')[0];
+  click(rc0); flush(); click(rc0); flush();
+  var rcOk = byClass(sandbox.document.body, 'cs-ok')[0];
+  if (rcOk) { click(rcOk); flush(); }
+  var rcCh = byClass(appNode, 'choice');
+  if (rcCh.length) { click(rcCh[rcCh.length > 1 ? 1 : 0]); flush(10); }
+  ok('незаконченная партия сохранена', !!storageData['fin-sim-current-v1']);
+  appNode.innerHTML = '';
+  appNode.children = [];
+  run('ui.js');
+  flush();
+  ok('в меню есть карточка «Продолжить»', !!byClass(appNode, 'resume-card')[0]);
+  var rcGo = byClass(appNode, 'rc-go')[0];
+  if (rcGo) {
+    click(rcGo); flush();
+    ok('партия продолжилась', !!byId(appNode, 'game-root') && byClass(appNode, 'sheet').length === 1);
+  }
+} catch (e) { ok('продолжение партии', false, e.message); }
+
 console.log('\n=== Остальные сценарии проходимы через UI ===');
 [1, 2].forEach(function (idx) {
   // возврат в меню через прямой вызов: имитируем выход
@@ -462,6 +512,10 @@ console.log('\n=== Остальные сценарии проходимы чер
     ok('первый клик только выбирает сценарий', !byId(appNode, 'game-root'));
     click(cs[idx]);
     flush();
+    // Предыдущая партия осталась незаконченной — игра спрашивает,
+    // бросить ли её. Отвечаем «начать новую».
+    var okNew = byClass(sandbox.document.body, 'cs-ok')[0];
+    if (okNew) { click(okNew); flush(); }
     var g = 0, d = 0;
     while (byClass(appNode, 'sheet').length && g++ < 400) {
       var ff = findAll(appNode, function (n) { return n._text === 'Это моя оценка'; })[0];
@@ -487,7 +541,7 @@ console.log('\n=== Остальные сценарии проходимы чер
     ok(name + ': показан отчёт или проигрыш', byClass(appNode, 'report').length === 1 || gameOver);
     // Линий на графике теперь до четырёх: своя партия и три линии
     // сравнения. Проверяем, что график построен, а не сколько в нём линий.
-    if (!gameOver) ok(name + ': график есть', byClass(appNode, 'chart-line').length >= 1);
+    ok(name + ': график итогов или экран проигрыша', gameOver || byClass(appNode, 'chart-line').length >= 1);
     ok(name + ': решений принято ' + d, d > 0);
   } catch (e) {
     ok('сценарий ' + idx + ' проигран', false, e.message);
@@ -547,6 +601,7 @@ console.log('\n=== Соревнование и таблица лидеров ===
 })();
 
 console.log('\n=== Диплинк ===');
+delete storageData['fin-sim-current-v1'];
 sandbox.location.search = '?WebAppStartParam=sc_l1_first_salary';
 appNode.innerHTML = '';
 appNode.children = [];

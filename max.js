@@ -75,15 +75,14 @@
 
   var board = readJSON(CACHE_KEY, []);
 
+  /* Один запрос — вся таблица: соревнование и четыре уровня, в каждом
+     у игрока одна строка с лучшим результатом. */
   function refreshBoard() {
-    return Promise.all([
-      post({ action: 'leaderboard', cup: false, limit: 100 }),
-      post({ action: 'leaderboard', cup: true, limit: 100 })
-    ]).then(function (res) {
-      var rows = [];
-      res.forEach(function (r) { if (r && r.ok && r.rows) rows = rows.concat(r.rows); });
-      board = rows;
+    return post({ action: 'leaderboard', limit: 50 }).then(function (r) {
+      if (!r || !r.ok || !r.rows) return board;
+      board = r.rows;
       writeJSON(CACHE_KEY, board);
+      if (B.onBoard) B.onBoard();
       return board;
     }).catch(function () { return board; });
   }
@@ -94,8 +93,9 @@
     add: function (entry) {
       // Показываем результат сразу, не дожидаясь ответа сервера: он тот же,
       // если игра не подделана. В таблице он закрепится после проверки.
-      board = board.concat([Object.assign({}, entry, { me: true, playerId: 'me',
-        anonymous: !!(B.Store && B.Store.data.anonymous) })]);
+      var anon = !!(B.Store && B.Store.data.anonymous);
+      board = board.concat([Object.assign({}, entry, { me: true, playerId: 'me', anonymous: anon,
+        name: anon ? 'Аноним' : entry.name })]);
       writeJSON(CACHE_KEY, board);
       submitRun(entry);
       return entry;
@@ -136,6 +136,8 @@
         return;
       }
       refreshBoard();
+      // Новые награды этой партии — на сервер, чтобы они были и на другом телефоне
+      syncProgress();
     }).catch(function () { queue(payload); });
   }
 
@@ -152,24 +154,37 @@
    * Прогресс игрока
    * ---------------------------------------------------------------- */
 
-  function pullProgress() {
-    return post({ action: 'progress' }).then(function (res) {
+  /*
+   * Синхронизация: отправляем свои награды, получаем историю партий,
+   * награды, карточки знаний, «Анонимно» и приглашения. Так прогресс
+   * не теряется при смене телефона или очистке данных MAX.
+   */
+  var privacyEdits = 0;   // сколько раз игрок менял «Анонимно» за эту сессию
+
+  function syncProgress() {
+    var S = B.Store;
+    var edits = privacyEdits;
+    return post({ action: 'sync', achievements: (S && S.data.achievements) || [] }).then(function (res) {
       if (!res || !res.ok) return;
-      if (res.player && B.Store) {
-        B.Store.data.anonymous = !!res.player.anonymous;
-        B.Store.save();
+      // Ответ синхронизации мог уйти раньше, чем игрок переключил
+      // «Анонимно», а прийти позже. Тогда он старше выбора игрока.
+      if (res.player && S && edits === privacyEdits) {
+        S.data.anonymous = !!res.player.anonymous;
+        S.save();
       }
       var ids = (res.progress && res.progress.concepts) || [];
-      if (ids.length && B.Store && B.Store.learnAll) B.Store.learnAll(ids);
+      if (ids.length && S && S.learnAll) S.learnAll(ids);
+      if (S && S.mergeServer) S.mergeServer(res.runs || [], res.achievements || []);
       // Приглашённые друзья: число с сервера открывает значки «За друзей»
       // и запоминается, чтобы профиль показал ссылку сразу.
       var ref = res.referral;
-      if (ref && B.Store) {
-        B.Store.data.referral = { link: ref.link || null, invited: ref.invited | 0, pending: ref.pending | 0 };
-        B.Store.save();
+      if (ref && S) {
+        S.data.referral = { link: ref.link || null, invited: ref.invited | 0, pending: ref.pending | 0 };
+        S.save();
         if (B.Achievements && B.Achievements.syncInvites) B.Achievements.syncInvites(ref.invited);
       }
-    }).catch(function () { /* не критично */ });
+      if (B.onSynced) B.onSynced();
+    }).catch(function () { /* не критично: останутся данные устройства */ });
   }
 
   /* ----------------------------------------------------------------
@@ -188,16 +203,32 @@
    */
   window.FylProfile = {
     online: true,
-    load: function () { return post({ action: 'progress' }); }
+    load: function () { return post({ action: 'progress' }); },
+    /* Удалить прогресс и на сервере: иначе он вернулся бы при следующей
+       синхронизации. Очередь неотправленных партий тоже очищается. */
+    reset: function () {
+      return post({ action: 'reset' }).then(function (res) {
+        if (res && res.ok) { writeJSON(QUEUE_KEY, []); board = []; writeJSON(CACHE_KEY, board); refreshBoard(); }
+        return res;
+      });
+    }
   };
 
   /*
    * «Анонимно»: имя и аватарка не показываются в таблице лидеров.
    * Выбор хранит сервер, поэтому он одинаковый на всех устройствах.
    */
+  var synced = null;
   window.FylPrivacy = {
-    get: function () { return !!(B.Store && B.Store.data.anonymous); },
+    /* null — пока неизвестно: сервер ещё не ответил. Показывать в это
+       время «выключено» нельзя — это может быть неправдой. */
+    get: function () {
+      var v = B.Store && B.Store.data.anonymous;
+      return typeof v === 'boolean' ? v : null;
+    },
+    ready: function () { return synced || Promise.resolve(); },
     set: function (anonymous) {
+      privacyEdits++;
       return post({ action: 'privacy', anonymous: !!anonymous }).then(function (res) {
         if (!res || !res.ok) throw new Error((res && res.error) || 'privacy_failed');
         if (B.Store) { B.Store.data.anonymous = !!res.anonymous; B.Store.save(); }
@@ -210,7 +241,8 @@
    * Экран загрузки ждёт этот промис: пока идут первые запросы к серверу,
    * шкала честно показывает, что ещё не всё готово.
    */
-  window.FylBoot = Promise.all([refreshBoard(), pullProgress()]);
+  synced = syncProgress();
+  window.FylBoot = Promise.all([refreshBoard(), synced]);
 
   flushQueue();
 })();

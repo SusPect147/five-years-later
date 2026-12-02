@@ -268,7 +268,23 @@ function actionsLookSane(actions: unknown): actions is any[] {
   return true;
 }
 
+/*
+ * Журнал подозрительных запросов. Адрес функции публичный, поэтому без
+ * ограничения любой мог бы забить базу поддельными запросами: каждый
+ * писал строку. Теперь не больше 20 записей в минуту на инстанс, а
+ * одинаковые подряд (тот же вид и тот же игрок) склеиваются. Старые
+ * записи база чистит сама (триггер fyl.trim_security_log).
+ */
+const LOG_PER_MINUTE = 20;
+let logWindow = { at: 0, n: 0, last: '' };
+
 async function logSecurity(maxUserId: number | null, kind: string, detail: unknown) {
+  const now = Date.now();
+  if (now - logWindow.at > 60_000) logWindow = { at: now, n: 0, last: '' };
+  const key = kind + '|' + (maxUserId ?? '-');
+  if (logWindow.n >= LOG_PER_MINUTE || logWindow.last === key) return;
+  logWindow.n++;
+  logWindow.last = key;
   await db.from('security_log').insert({ max_user_id: maxUserId, kind, detail });
 }
 
@@ -482,6 +498,7 @@ async function submitRun(user: MaxUser, body: any) {
       await db.from('best_scores').upsert({
         player_id: player.id,
         scenario_id: scenarioId,
+        level: scenario.level ?? null,
         score,
         net_worth: netWorth,
         grade: evaluation.grade ?? null,
@@ -537,8 +554,51 @@ async function bumpEventStats(scenarioId: string, actions: any[]) {
  * Таблица лидеров и прогресс
  * ================================================================ */
 
+/*
+ * Таблица лидеров.
+ *
+ * Раньше «Все партии» были одним списком: у игрока по строке на каждый
+ * сценарий (один человек занимал полтаблицы), а баллы «Начала» и
+ * «Адской жизни» стояли рядом, хотя сравнивать их нельзя. Теперь таблица
+ * делится по уровням, и в каждой у игрока одна строка — его лучший
+ * результат на этом уровне.
+ */
+const LEVELS = [1, 2, 3, 4];
+
+function boardRow(r: any, viewer: MaxUser | null) {
+  const anon = !!r.players?.anonymous;
+  const me = !!viewer && Number(r.players?.max_user_id) === viewer.user_id;
+  return {
+    id: r.run_id,
+    playerId: me ? 'me' : '',
+    me,
+    anonymous: anon,
+    name: anon ? 'Аноним' : (r.players?.name || 'Игрок'),
+    avatar: anon ? null : (r.players?.photo_url || null),
+    scenarioId: r.scenario_id,
+    level: r.level ?? null,
+    cup: r.cup,
+    score: r.score,
+    netWorth: r.net_worth == null ? null : Number(r.net_worth),
+    grade: r.grade,
+    at: r.achieved_at,
+  };
+}
+
+/** Лучшая строка каждого игрока: список уже отсортирован по баллу. */
+function bestPerPlayer(rows: any[], limit: number) {
+  const seen = new Set<number>();
+  const out: any[] = [];
+  for (const r of rows) {
+    if (seen.has(r.player_id)) continue;
+    seen.add(r.player_id);
+    out.push(r);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 async function leaderboard(body: any) {
-  const cupOnly = !!body.cup;
   const limit = Math.min(100, Math.max(1, Number(body.limit) || 50));
   // Подпись необязательна: таблица публичная. Но если игрок подписан,
   // помечаем его строки флагом me — без того, чтобы раздавать всем
@@ -547,35 +607,22 @@ async function leaderboard(body: any) {
   if (body.launch_params) {
     try { viewer = await verifyLaunchParams(String(body.launch_params)); } catch { viewer = null; }
   }
-  const { data, error } = await db
-    .from('best_scores')
-    .select('score, net_worth, grade, cup, scenario_id, achieved_at, run_id, players(max_user_id, name, photo_url, anonymous)')
-    .eq('cup', cupOnly)
-    .order('score', { ascending: false })
-    .order('achieved_at', { ascending: true })
-    .limit(limit);
-  if (error) throw new Error('leaderboard: ' + error.message);
+  const cols = 'player_id, score, net_worth, grade, cup, level, scenario_id, achieved_at, run_id, players(max_user_id, name, photo_url, anonymous)';
+  const [cup, rest] = await Promise.all([
+    db.from('best_scores').select(cols).eq('cup', true)
+      .order('score', { ascending: false }).order('achieved_at', { ascending: true }).limit(500),
+    db.from('best_scores').select(cols).eq('cup', false)
+      .order('score', { ascending: false }).order('achieved_at', { ascending: true }).limit(2000),
+  ]);
+  if (cup.error) throw new Error('leaderboard: ' + cup.error.message);
+  if (rest.error) throw new Error('leaderboard: ' + rest.error.message);
 
-  const rows = (data ?? []).map((r: any) => {
-    const anon = !!r.players?.anonymous;
-    const me = !!viewer && Number(r.players?.max_user_id) === viewer.user_id;
-    return {
-    id: r.run_id,
-    playerId: me ? 'me' : '',
-    me,
-    anonymous: anon,
-    name: anon ? 'Аноним' : (r.players?.name || 'Игрок'),
-    avatar: anon ? null : (r.players?.photo_url || null),
-    scenarioId: r.scenario_id,
-    level: null,
-    cup: r.cup,
-    score: r.score,
-    netWorth: r.net_worth == null ? null : Number(r.net_worth),
-    grade: r.grade,
-    at: r.achieved_at,
-    };
-  });
-  return json({ ok: true, rows });
+  let rows = bestPerPlayer(cup.data ?? [], limit).map((r) => boardRow(r, viewer));
+  for (const lv of LEVELS) {
+    const byLevel = (rest.data ?? []).filter((r: any) => r.level === lv);
+    rows = rows.concat(bestPerPlayer(byLevel, limit).map((r) => boardRow(r, viewer)));
+  }
+  return json({ ok: true, rows, grouped: true });
 }
 
 async function getProgress(user: MaxUser) {
@@ -595,6 +642,89 @@ async function getProgress(user: MaxUser) {
     stats: stats ?? null,
     referral,
   });
+}
+
+/* ================================================================
+ * Синхронизация прогресса между устройствами
+ *
+ * История партий восстанавливается из таблицы runs: это те самые партии,
+ * которые сервер пересчитал сам, с seed и журналом ходов — по ним экран
+ * итогов собирается заново на любом телефоне. Награды хранятся списком
+ * в progress.achievements и только объединяются: снять награду клиент
+ * не может.
+ * ================================================================ */
+
+const ACH_RE = /^[a-z0-9-]{1,40}$/;
+const SYNC_RUNS = 60;
+const SYNC_REPLAYS = 20;
+
+async function syncProgress(user: MaxUser, body: any) {
+  const player = await getPlayer(user);
+  await attachReferral(player, user);
+
+  const incoming: string[] = Array.isArray(body.achievements)
+    ? body.achievements.filter((x: unknown) => typeof x === 'string' && ACH_RE.test(x)).slice(0, 100)
+    : [];
+
+  const { data: prev, error: prevErr } = await db.from('progress')
+    .select('concepts, scenarios_played, runs_count, achievements')
+    .eq('player_id', player.id).maybeSingle();
+  if (prevErr) throw new Error('progress: ' + prevErr.message);
+
+  const had: string[] = prev?.achievements ?? [];
+  const achievements = [...new Set([...had, ...incoming])].slice(0, 200);
+  if (achievements.length !== had.length) {
+    const now = new Date().toISOString();
+    const { error } = prev
+      ? await db.from('progress').update({ achievements, updated_at: now }).eq('player_id', player.id)
+      : await db.from('progress').insert({ player_id: player.id, concepts: [], scenarios_played: [], runs_count: 0, achievements, updated_at: now });
+    if (error) throw new Error('achievements: ' + error.message);
+  }
+
+  const [{ data: runs, error: runsErr }, referral] = await Promise.all([
+    db.from('runs')
+      .select('id, scenario_id, scenario_level, seed, actions, score, grade, met, total, net_worth, game_over, created_at')
+      .eq('player_id', player.id)
+      .order('created_at', { ascending: false })
+      .limit(SYNC_RUNS),
+    referralInfo(player),
+  ]);
+  if (runsErr) throw new Error('runs: ' + runsErr.message);
+
+  return json({
+    ok: true,
+    player: { id: String(user.user_id), name: player.name, anonymous: !!player.anonymous },
+    progress: { concepts: prev?.concepts ?? [], scenarios_played: prev?.scenarios_played ?? [], runs_count: prev?.runs_count ?? 0 },
+    achievements,
+    // Журнал ходов — только у последних партий: их итоги открываются целиком,
+    // у старых остаётся строка, как и в памяти телефона.
+    runs: (runs ?? []).map((r: any, i: number) => ({
+      id: r.id,
+      scenario_id: r.scenario_id,
+      scenario_level: r.scenario_level,
+      score: r.score,
+      grade: r.grade,
+      met: r.met,
+      total: r.total,
+      net_worth: r.net_worth == null ? null : Number(r.net_worth),
+      game_over: r.game_over,
+      created_at: r.created_at,
+      seed: i < SYNC_REPLAYS ? r.seed : null,
+      actions: i < SYNC_REPLAYS ? r.actions : null,
+    })),
+    referral,
+  });
+}
+
+/** «Удалить мой прогресс»: партии, рекорды, места в таблице и награды игрока. */
+async function resetProgress(user: MaxUser) {
+  const player = await getPlayer(user);
+  // Рекорды ссылаются на партии, поэтому удаляются первыми.
+  for (const table of ['best_scores', 'runs', 'progress']) {
+    const { error } = await db.from(table).delete().eq('player_id', player.id);
+    if (error) throw new Error(table + ': ' + error.message);
+  }
+  return json({ ok: true });
 }
 
 /* ================================================================
@@ -640,6 +770,8 @@ Deno.serve(async (req) => {
       return json({ ok: true, anonymous });
     }
     if (action === 'progress') return await getProgress(user);
+    if (action === 'sync') return await syncProgress(user, body);
+    if (action === 'reset') return await resetProgress(user);
     return json({ error: 'unknown_action' }, 400);
   } catch (e) {
     console.error(e);

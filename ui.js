@@ -109,9 +109,9 @@
     var st = state || (G.run && G.run.state);
     if (typeof str === 'function') return str(st, E);
     if (str == null) return str;
-    return String(str).replace(/\{(\d{3,})\}/g, function (all, n) {
-      return fmtPlain(E.scaleAmount(st, +n));
-    });
+    // {N} — сумма под доход, {+N} и {+=N} — прибавка ровно в том размере,
+    // в каком её начислит движок. Формула одна — в движке.
+    return E.fillText(st, str);
   }
 
   /*
@@ -272,6 +272,8 @@
   function resetScroll() {
     // Экран сменился — все замки прокрутки снимаются вместе с их окнами.
     clearScrollLocks();
+    // Экран перерисовался сам в себя — прокрутку не трогаем.
+    if (keepScrollOnce) { keepScrollOnce = false; return; }
     if (root) root.scrollTop = 0;
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
@@ -364,6 +366,8 @@
     },
 
     apply: function (t) {
+      // Светлая или тёмная тема снимает секретное оформление
+      if (Look.isTerm()) Look.clearSkin();
       document.documentElement.setAttribute('data-theme', t);
       // Приватное окно запрещает запись — это не ошибка игры
       feature(function () { localStorage.setItem(Theme.KEY, t); });
@@ -375,6 +379,254 @@
       Theme.apply(Theme.current() === 'dark' ? 'light' : 'dark');
     }
   };
+
+  /*
+   *  ОФОРМЛЕНИЕ
+   *
+   *  Кроме светлой и тёмной темы есть секретная — «Терминал»: почти
+   *  чёрный фон, моноширинные подписи капсом, острые углы, тонкие линии
+   *  вместо теней, тёплый оранжевый акцент и живой фон из символов.
+   *  Выбирается только в настройках — ради неё туда и стоит заглянуть.
+   *  Само оформление — слой CSS под html[data-skin="term"].
+   */
+  var TERM_FONTS = 'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap';
+  var LOOKS = [
+    { id: 'light', title: 'Светлая', sub: 'Как в iOS: светлый фон, мягкие тени' },
+    { id: 'dark', title: 'Тёмная', sub: 'Чёрный фон, бережёт глаза вечером' },
+    { id: 'term', title: 'Терминал', sub: 'Моно-шрифт, острые углы и живой фон из символов', secret: true }
+  ];
+  var Look = {
+    KEY: 'five-years.skin',
+    isTerm: function () {
+      var el = document.documentElement;
+      return !!(el && el.getAttribute && el.getAttribute('data-skin') === 'term');
+    },
+    current: function () { return Look.isTerm() ? 'term' : Theme.current(); },
+    title: function () {
+      var id = Look.current();
+      return LOOKS.filter(function (l) { return l.id === id; })[0].title;
+    },
+    loadFonts: function () {
+      if (document.getElementById('term-fonts') || !document.head) return;
+      var l = document.createElement('link');
+      l.id = 'term-fonts';
+      l.rel = 'stylesheet';
+      l.href = TERM_FONTS;
+      document.head.appendChild(l);
+    },
+    clearSkin: function () {
+      document.documentElement.removeAttribute('data-skin');
+      feature(function () { localStorage.removeItem(Look.KEY); });
+      GlyphField.stop();
+    },
+    set: function (id) {
+      if (id === 'term') {
+        var html = document.documentElement;
+        html.setAttribute('data-skin', 'term');
+        html.setAttribute('data-theme', 'dark');
+        feature(function () { localStorage.setItem(Look.KEY, 'term'); localStorage.setItem('five-years.term-seen', '1'); });
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', '#0a0a0a');
+        Look.loadFonts();
+        GlyphField.start();
+      } else {
+        Theme.apply(id);
+      }
+      syncThemeButtons();
+    }
+  };
+
+  /** Иконки на кнопках темы — после смены оформления из настроек. */
+  function syncThemeButtons() {
+    var dark = Theme.current() === 'dark';
+    [].forEach.call(document.querySelectorAll('.theme-btn'), function (b) {
+      b.innerHTML = '';
+      b.appendChild(icon(dark ? 'sun' : 'moon'));
+      b.setAttribute('aria-label', dark ? 'Светлая тема' : 'Тёмная тема');
+    });
+  }
+
+  /** Сменить оформление плавно: круг раскрывается от места нажатия. */
+  function applyLook(id, origin, e) {
+    if (id === Look.current()) return;
+    var reduced = reducedMotion();
+    if (reduced) { Look.set(id); return; }
+    if (!document.startViewTransition) {
+      var html = document.documentElement;
+      html.classList.add('theme-anim');
+      Look.set(id);
+      setTimeout(function () { html.classList.remove('theme-anim'); }, 480);
+      return;
+    }
+    var r = origin && origin.getBoundingClientRect ? origin.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
+    var x = e && e.clientX ? e.clientX : r.left + r.width / 2;
+    var y = e && e.clientY ? e.clientY : r.top + r.height / 2;
+    var end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    var vt = feature(function () { return document.startViewTransition(function () { Look.set(id); }); }, null);
+    if (!vt) { Look.set(id); return; }
+    // Переход, прерванный следующим нажатием, отклоняет свои промисы —
+    // это не ошибка, глушим их, чтобы не сыпались в консоль.
+    if (vt.finished && vt.finished.catch) vt.finished.catch(function () {});
+    if (vt.updateCallbackDone && vt.updateCallbackDone.catch) vt.updateCallbackDone.catch(function () {});
+    vt.ready.then(function () {
+      document.documentElement.animate(
+        { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + end + 'px at ' + x + 'px ' + y + 'px)'] },
+        { duration: id === 'term' ? 760 : 520, easing: 'cubic-bezier(.16,1,.3,1)', pseudoElement: '::view-transition-new(root)' });
+    }).catch(function () {});
+  }
+
+  /** Выбор оформления: три карточки с живым превью. */
+  function buildLookPicker(onPick) {
+    var box = el('div', 'look-picker');
+    box.setAttribute('role', 'radiogroup');
+    box.setAttribute('aria-label', 'Оформление');
+    LOOKS.forEach(function (l) {
+      var b = el('button', 'look-opt look-' + l.id + (Look.current() === l.id ? ' on' : ''));
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', Look.current() === l.id ? 'true' : 'false');
+      var prev = el('span', 'look-prev');
+      prev.appendChild(el('i', 'lp-bar'));
+      prev.appendChild(el('i', 'lp-line'));
+      prev.appendChild(el('i', 'lp-line short'));
+      prev.appendChild(el('i', 'lp-btn'));
+      if (l.id === 'term') prev.appendChild(el('span', 'lp-glyphs', '0 ₽ 1 % 5 + 0 1 · ₽ 0'));
+      b.appendChild(prev);
+      var tx = el('span', 'look-tx');
+      var t = el('b', null, l.title);
+      if (l.secret) t.appendChild(el('span', 'look-badge', 'секрет'));
+      tx.appendChild(t);
+      tx.appendChild(el('span', null, l.sub));
+      b.appendChild(tx);
+      var mark = el('span', 'look-mark');
+      mark.appendChild(icon('check'));
+      b.appendChild(mark);
+      b.onclick = function (e) {
+        MaxBridge.haptic(l.id === 'term' ? 'medium' : 'light');
+        applyLook(l.id, b, e);
+        [].forEach.call(box.children, function (o) {
+          var on = o === b;
+          o.classList.toggle('on', on);
+          o.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        if (onPick) onPick(l.id);
+      };
+      box.appendChild(b);
+    });
+    return box;
+  }
+
+  /** Шторка выбора оформления — из профиля. */
+  function showLookSheet(after) {
+    var sh = openSheet('look-sheet');
+    var c = sh.card;
+    var ic = el('div', 'cs-icon');
+    ic.appendChild(icon('spark'));
+    c.appendChild(ic);
+    c.appendChild(el('h3', 'cs-title', 'Оформление'));
+    c.appendChild(el('p', 'cs-text', 'Светлое, тёмное — или секретное, «Терминал».'));
+    c.appendChild(buildLookPicker(function () { if (after) setTimeout(after, 30); }));
+    var acts = el('div', 'cs-actions');
+    var done = el('button', 'ghost-btn cs-no');
+    done.appendChild(el('span', null, 'Готово'));
+    done.onclick = function () { sh.close(); };
+    acts.appendChild(done);
+    c.appendChild(acts);
+    return sh;
+  }
+
+  /*
+   *  ЖИВОЙ ФОН «ТЕРМИНАЛА»
+   *
+   *  Редкие моноширинные символы — цифры, ₽, %, плюсы — проявляются и
+   *  гаснут на сетке за содержимым. Иногда символ вспыхивает тёплым
+   *  оранжевым. Рисуется на canvas около восьми раз в секунду и только
+   *  изменившиеся клетки: на телефоне это почти ничего не стоит. Вкладка
+   *  в фоне или «меньше движения» — фон замирает.
+   */
+  var GlyphField = (function () {
+    var GAP = 20, CHARS = '01₽%+·5/=$01·';
+    var canvas = null, ctx = null, cells = [], cols = 0, rows = 0, w = 0, h = 0, dpr = 1;
+    var timer = 0, live = false;
+
+    function size() {
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      w = window.innerWidth; h = window.innerHeight;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.ceil(w / GAP); rows = Math.ceil(h / GAP);
+      cells = [];
+      for (var i = 0; i < cols * rows; i++) {
+        cells.push({ ch: CHARS.charAt(Math.floor(Math.random() * CHARS.length)), a: Math.random() < 0.22 ? Math.random() * 0.1 : 0, t: 0, hot: false });
+      }
+      ctx.font = '11px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.clearRect(0, 0, w, h);
+      for (var k = 0; k < cells.length; k++) paint(k);
+    }
+
+    function paint(k) {
+      var c = cells[k], x = (k % cols) * GAP, y = Math.floor(k / cols) * GAP;
+      ctx.clearRect(x, y, GAP, GAP);
+      if (c.a <= 0.004) return;
+      // Ближе к низу экрана символы гуще — как свечение снизу
+      var fade = 0.55 + 0.45 * (y / Math.max(1, h));
+      ctx.fillStyle = c.hot ? 'rgba(232,128,74,' + Math.min(0.8, c.a * 5) + ')' : 'rgba(245,245,245,' + (c.a * fade) + ')';
+      ctx.fillText(c.ch, x + GAP / 2, y + GAP / 2);
+    }
+
+    function step() {
+      if (!live) return;
+      var n = Math.max(6, Math.round(cells.length * 0.018));
+      for (var i = 0; i < n; i++) {
+        var k = Math.floor(Math.random() * cells.length), c = cells[k];
+        if (c.a > 0.01 && Math.random() < 0.6) { c.a = 0; c.hot = false; }
+        else {
+          c.ch = CHARS.charAt(Math.floor(Math.random() * CHARS.length));
+          c.hot = Math.random() < 0.06;
+          c.a = c.hot ? 0.14 : 0.03 + Math.random() * 0.09;
+        }
+        paint(k);
+      }
+      timer = setTimeout(step, 120);
+    }
+
+    function onResize() { if (canvas && live) size(); }
+    function onVis() {
+      if (!canvas) return;
+      if (document.hidden) { clearTimeout(timer); timer = 0; }
+      else if (live && !timer && !reducedMotion()) step();
+    }
+
+    return {
+      start: function () {
+        if (!document.body || !document.createElement) return;
+        if (!canvas) {
+          canvas = document.createElement('canvas');
+          if (!canvas.getContext) { canvas = null; return; }
+          canvas.id = 'glyphs';
+          canvas.setAttribute('aria-hidden', 'true');
+          ctx = canvas.getContext('2d');
+          if (!ctx) { canvas = null; return; }
+          document.body.insertBefore ? document.body.insertBefore(canvas, document.body.firstChild) : document.body.appendChild(canvas);
+          window.addEventListener('resize', onResize);
+          document.addEventListener('visibilitychange', onVis);
+        }
+        live = true;
+        canvas.style.display = 'block';
+        // Шрифт может догрузиться позже — перерисуем сетку им
+        size();
+        feature(function () { document.fonts.load('11px "Geist Mono"').then(function () { if (live) size(); }); });
+        clearTimeout(timer); timer = 0;
+        if (!reducedMotion()) step();
+      },
+      stop: function () {
+        live = false;
+        clearTimeout(timer); timer = 0;
+        if (canvas) canvas.style.display = 'none';
+      }
+    };
+  })();
 
   /** Кнопка переключения темы: солнце в тёмной теме, месяц в светлой. */
   function buildThemeBtn(cls) {
@@ -400,17 +652,32 @@
    *  Где API нет или включено «меньше движения» — тема меняется сразу,
    *  как раньше. Сама логика темы прежняя: Theme.toggle().
    */
+  /* Где View Transitions нет (часть встроенных браузеров, в том числе
+     WebView), цвета всё равно меняются плавно: на время смены темы всем
+     элементам включается короткий переход цвета. */
+  function themeCrossfade() {
+    var html = document.documentElement;
+    html.classList.add('theme-anim');
+    Theme.toggle();
+    setTimeout(function () { html.classList.remove('theme-anim'); }, 480);
+  }
+
   function switchThemeFrom(btn, e) {
     var reduced = feature(function () {
       return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }, false);
-    if (!document.startViewTransition || reduced) { Theme.toggle(); return; }
+    if (reduced) { Theme.toggle(); return; }
+    if (!document.startViewTransition) { themeCrossfade(); return; }
     var r = btn.getBoundingClientRect();
     var x = e && e.clientX ? e.clientX : r.left + r.width / 2;
     var y = e && e.clientY ? e.clientY : r.top + r.height / 2;
     var end = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
     var vt = feature(function () { return document.startViewTransition(function () { Theme.toggle(); }); }, null);
     if (!vt) { Theme.toggle(); return; }
+    // Переход, прерванный следующим нажатием, отклоняет свои промисы —
+    // это не ошибка, глушим их, чтобы не сыпались в консоль.
+    if (vt.finished && vt.finished.catch) vt.finished.catch(function () {});
+    if (vt.updateCallbackDone && vt.updateCallbackDone.catch) vt.updateCallbackDone.catch(function () {});
     vt.ready.then(function () {
       document.documentElement.animate(
         { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + end + 'px at ' + x + 'px ' + y + 'px)'] },
@@ -422,30 +689,107 @@
    *  Нижний таб-бар для телефона: пять разделов вне партии.
    *  На широком экране скрыт CSS-ом — там те же разделы в шапке и меню.
    */
+  /*
+   *  НИЖНЯЯ ПАНЕЛЬ (телефон) — одна на всё приложение
+   *
+   *  Раньше панель жила внутри экрана и создавалась заново при каждом
+   *  переходе: пропадала, появлялась, выделение прыгало. Теперь это один
+   *  элемент вне экранов. При переходе меняется только выделение — оно
+   *  переезжает к новой кнопке с лёгким «перелётом» (ease-out-back).
+   *  На экранах без панели (партия, итоги, заставка) она уезжает вниз.
+   */
+  var TABS = [
+    ['menu', 'home', 'Игра', function () { renderMenu(); }],
+    ['library', 'book', 'Знания', function () { renderLibrary(); }],
+    ['leaders', 'trophy', 'Рейтинг', function () { renderLeaders(); }],
+    ['achievements', 'medal', 'Награды', function () { renderAchievements(); }],
+    ['profile', 'user', 'Профиль', function () { renderProfile(); }]
+  ];
+  var TabBar = {
+    el: null, ind: null, items: {}, active: null,
+    ensure: function () {
+      if (TabBar.el || !document.body || !document.body.appendChild) return TabBar.el;
+      var bar = el('nav', 'tabbar tb-hidden');
+      bar.setAttribute('aria-label', 'Разделы');
+      var ind = el('i', 'tb-ind');
+      ind.setAttribute('aria-hidden', 'true');
+      bar.appendChild(ind);
+      TABS.forEach(function (t, idx) {
+        var b = el('button', 'tb-item');
+        b.type = 'button';
+        b.appendChild(icon(t[1]));
+        b.appendChild(el('span', null, t[2]));
+        b.onclick = function () {
+          if (TabBar.active === t[0]) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+          MaxBridge.haptic('light');
+          TabBar.setActive(t[0]);   // выделение едет сразу, экран — следом
+          t[3]();
+          window.scrollTo(0, 0);
+        };
+        TabBar.items[t[0]] = { btn: b, idx: idx };
+        bar.appendChild(b);
+      });
+      TabBar.el = bar; TabBar.ind = ind;
+      document.body.appendChild(bar);
+      return bar;
+    },
+    setActive: function (id) {
+      if (!TabBar.ensure() || !TabBar.items[id]) return;
+      TabBar.active = id;
+      TABS.forEach(function (t) {
+        var it = TabBar.items[t[0]], on = t[0] === id;
+        it.btn.classList.toggle('on', on);
+        it.btn.setAttribute('aria-current', on ? 'page' : 'false');
+      });
+      if (TabBar.ind && TabBar.ind.style) {
+        /* Перелёт красив между вкладками, но у крайних «Игра» и «Профиль»
+           линза вылетала бы за край панели — туда едем без перелёта. */
+        var idx = TabBar.items[id].idx, edge = idx === 0 || idx === TABS.length - 1;
+        TabBar.ind.style.transitionTimingFunction = edge ? 'cubic-bezier(.22,1,.36,1)' : 'cubic-bezier(.34,1.56,.64,1)';
+        TabBar.ind.style.transform = 'translateX(' + (idx * 100) + '%)';
+      }
+    },
+    show: function (id) {
+      if (!TabBar.ensure()) return;
+      TabBar.setActive(id);
+      TabBar.el.classList.remove('tb-hidden');
+    },
+    hide: function () { if (TabBar.el) TabBar.el.classList.add('tb-hidden'); }
+  };
+
+  /** Экран раздела с нижней панелью. Сама панель живёт отдельно — см. TabBar. */
   function addTabbar(screenEl, active) {
-    var bar = el('nav', 'tabbar');
-    bar.setAttribute('aria-label', 'Разделы');
-    [
-      ['menu', 'home', 'Игра', function () { renderMenu(); }],
-      ['library', 'book', 'Знания', function () { renderLibrary(); }],
-      ['leaders', 'trophy', 'Рейтинг', function () { renderLeaders(); }],
-      ['achievements', 'medal', 'Награды', function () { renderAchievements(); }],
-      ['history', 'clock', 'История', function () { renderHistory(); }]
-    ].forEach(function (t) {
-      var b = el('button', 'tb-item' + (t[0] === active ? ' on' : ''));
-      b.appendChild(icon(t[1]));
-      b.appendChild(el('span', null, t[2]));
-      if (t[0] === active) b.setAttribute('aria-current', 'page');
-      b.onclick = function () {
-        if (t[0] === active) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-        MaxBridge.haptic('light');
-        t[3]();
-        window.scrollTo(0, 0);
-      };
-      bar.appendChild(b);
-    });
     screenEl.classList.add('has-tabbar');
-    screenEl.appendChild(bar);
+    if (screenEl.setAttribute) screenEl.setAttribute('data-tab', active);
+  }
+
+  /*
+   *  ПОКАЗ ЭКРАНА
+   *
+   *  Если экран перерисовывается сам в себя (вкладки рейтинга, «Анонимно»,
+   *  карточка знаний), это не переход: анимация появления не играет и
+   *  прокрутка остаётся на месте. Раньше любое такое нажатие выглядело как
+   *  «ресет» — экран мигал и уезжал наверх. Между разделами нижней панели
+   *  экран меняется коротким затуханием, без подъёма снизу.
+   */
+  var mounted = { key: '', tab: false };
+  var keepScrollOnce = false;
+  function mountScreen(w) {
+    var key = String(w.className || '').replace(/\b(has-tabbar|is-refresh|tab-swap)\b/g, '').replace(/\s+/g, ' ').trim();
+    var isTab = !!(w.classList && w.classList.contains('has-tabbar'));
+    keepScrollOnce = false;
+    if (key && key === mounted.key) {
+      w.classList.add('is-refresh');
+      keepScrollOnce = true;
+      // Флаг живёт до конца текущего хода: если экран не вызвал resetScroll,
+      // следующий настоящий переход всё равно начнётся сверху.
+      setTimeout(function () { keepScrollOnce = false; }, 0);
+    }
+    else if (isTab && mounted.tab) w.classList.add('tab-swap');
+    mounted.key = key; mounted.tab = isTab;
+    root.appendChild(w);
+    var tab = w.getAttribute ? w.getAttribute('data-tab') : null;
+    if (isTab && tab) TabBar.show(tab); else TabBar.hide();
   }
 
   /** Скопировать текст: сначала современным способом, потом старым. */
@@ -619,6 +963,63 @@
       }
       this.save();
     },
+    /**
+     * Слить историю с сервера (max.js → sync).
+     *
+     * Сервер хранит те партии, которые сам пересчитал. Своя партия
+     * узнаётся по сценарию, баллу и капиталу: seed у старых записей
+     * в памяти телефона уже стёрт, а эти три числа остаются всегда.
+     */
+    mergeServer: function (rows, achievements) {
+      var d = this.data, changed = false;
+      function key(scenarioId, score, netWorth) { return scenarioId + '|' + (score | 0) + '|' + Math.round(netWorth || 0); }
+      var have = {};
+      d.runs.forEach(function (r) {
+        have[key(r.scenarioId, r.score, r.netWorth)] = r;
+        if (r.srv) have['srv:' + r.srv] = r;
+      });
+      (rows || []).forEach(function (x) {
+        if (!x || !x.scenario_id) return;
+        var sc = scenarioById(x.scenario_id);
+        var nw = Math.round(Number(x.net_worth) || 0);
+        var cur = have['srv:' + x.id] || have[key(x.scenario_id, x.score, nw)];
+        var hasLog = Array.isArray(x.actions) && x.seed != null;
+        if (cur) {
+          if (!cur.srv) { cur.srv = x.id; changed = true; }
+          if (hasLog && !cur.choices) { cur.seed = x.seed; cur.choices = x.actions; changed = true; }
+          return;
+        }
+        var rec = {
+          scenarioId: x.scenario_id,
+          title: sc ? sc.title : x.scenario_id,
+          netWorth: nw,
+          score: x.score | 0,
+          level: x.scenario_level || (sc && sc.level) || 1,
+          grade: x.grade || '',
+          goal: x.total > 0 && x.met === x.total,
+          at: Date.parse(x.created_at) || Date.now(),
+          srv: x.id,
+          entryId: 'srv-' + x.id
+        };
+        if (hasLog) { rec.seed = x.seed; rec.choices = x.actions; }
+        d.runs.push(rec);
+        have[key(rec.scenarioId, rec.score, rec.netWorth)] = rec;
+        have['srv:' + x.id] = rec;
+        var b = d.best[rec.scenarioId];
+        if (b == null || rec.netWorth > b) d.best[rec.scenarioId] = rec.netWorth;
+        changed = true;
+      });
+      if (changed) {
+        d.runs.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+        for (var i = 0; i < d.runs.length - this.RUN_REPLAYS; i++) { delete d.runs[i].choices; delete d.runs[i].seed; }
+      }
+      var got = d.achievements || (d.achievements = []);
+      (achievements || []).forEach(function (id) {
+        if (typeof id === 'string' && got.indexOf(id) === -1) { got.push(id); changed = true; }
+      });
+      if (changed) this.save();
+      return changed;
+    },
     /** Последние партии — свежие первыми. */
     recentRuns: function () {
       return this.data.runs.slice().reverse();
@@ -629,6 +1030,65 @@
     }
   };
 
+
+  /*
+   *  НЕЗАКОНЧЕННАЯ ПАРТИЯ
+   *
+   *  Движок детерминирован: партия — это сценарий, seed и список решений.
+   *  Их и сохраняем после каждого хода. Свернул приложение, закрыл MAX,
+   *  вышел в меню — при следующем заходе в меню ждёт «Продолжить», и
+   *  партия встаёт ровно на тот месяц, где её оставили.
+   */
+  var Current = {
+    KEY: 'fin-sim-current-v1',
+    save: function () {
+      if (!G.scenario || !G.run || G.run.finished) return;
+      var rec = {
+        scenarioId: G.scenario.id,
+        seed: G.seed,
+        choices: G.choices.slice(),
+        forecasts: (G.forecastErrors || []).slice(),
+        startedAt: G.startedAt || Date.now(),
+        month: G.run.state.month,
+        cash: Math.round(G.run.state.cash),
+        savedAt: Date.now()
+      };
+      var json = JSON.stringify(rec);
+      feature(function () { localStorage.setItem(Current.KEY, json); });
+    },
+    load: function () {
+      var raw = feature(function () { return localStorage.getItem(Current.KEY); }, null);
+      if (!raw) return null;
+      var rec = feature(function () { return JSON.parse(raw); }, null);
+      var sc = rec && scenarioById(rec.scenarioId);
+      if (!sc || rec.seed == null || !Array.isArray(rec.choices)) { Current.clear(); return null; }
+      rec.scenario = sc;
+      return rec;
+    },
+    clear: function () {
+      feature(function () { localStorage.removeItem(Current.KEY); });
+    }
+  };
+
+  /** Продолжить сохранённую партию с того же месяца. */
+  function resumeGame(rec) {
+    rec = rec || Current.load();
+    if (!rec) return false;
+    G.scenario = rec.scenario;
+    G.seed = rec.seed;
+    G.choices = rec.choices.slice();
+    G.forecastErrors = (rec.forecasts || []).slice();
+    G.startedAt = rec.startedAt || Date.now();
+    G.animating = false;
+    G.openSheet = null;
+    G.timelineFull = false;
+    recompute();
+    // Партия могла закончиться последним сохранённым ходом — тогда
+    // сразу итоги, а запись о незаконченной партии больше не нужна.
+    if (G.run.finished) Current.clear();
+    renderGame(true);
+    return true;
+  }
 
   /*
    *  ТАБЛИЦА ЛИДЕРОВ
@@ -717,10 +1177,25 @@
         opts = opts || {};
         var rows = source.list().filter(function (r) {
           if (opts.cupOnly && !r.cup) return false;
+          if (opts.level && (r.cup || r.level !== opts.level)) return false;
           if (opts.scenarioId && r.scenarioId !== opts.scenarioId) return false;
           return true;
         });
         rows.sort(byScore);
+        /* Одна строка на игрока — его лучший результат. Иначе один человек
+           занимал полтаблицы: по строке на каждую свою партию. */
+        if (opts.perPlayer) {
+          var seen = {};
+          rows = rows.filter(function (r) {
+            var who;
+            if (r.me || r.playerId === 'me') who = 'me';
+            else if (r.playerId) who = 'p:' + r.playerId + '|' + (r.name || '');
+            else who = 'row:' + r.id;   // чужие строки сервера уже по одной на игрока
+            if (seen[who]) return false;
+            seen[who] = true;
+            return true;
+          });
+        }
         return opts.limit ? rows.slice(0, opts.limit) : rows;
       }
     };
@@ -848,7 +1323,7 @@
     w.appendChild(bottom);
 
     w.appendChild(el('div', 'splash-foot', 'Обучающая модель. Все организации, бумаги и предложения вымышлены.'));
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
 
     /* Шаги загрузки: каждый честно что-то грузит или считает */
@@ -1153,6 +1628,10 @@
 
     var wrap = el('div', 'menu-wrap');
 
+    // Незаконченная партия — первым делом: ради неё игрок и вернулся
+    var saved = Current.load();
+    if (saved) wrap.appendChild(buildResumeCard(saved));
+
     /*
      * Hero
      *       Левая колонка живёт в двух состояниях: вступление и показ игры.
@@ -1162,11 +1641,10 @@
     var hero = el('section', 'hero');
     var copy = el('div', 'hero-copy');
     copy.id = 'hero-copy';
-    copy.appendChild(G.demo ? buildDemoPanel() : buildHeroIntro());
+    copy.appendChild(buildHeroIntro());
     hero.appendChild(copy);
-    // Статичный график на главном экране убран: он ничего не объяснял
-    // новичку и занимал полэкрана. Во время «Показа игры» график остаётся.
-    hero.appendChild(G.demo ? buildDemoChart() : buildHeroProgress());
+    // Справа — прогресс игрока и следующий шаг
+    hero.appendChild(buildHeroProgress());
     wrap.appendChild(hero);
 
     wrap.appendChild(blockHead('01', 'Уровень давления',
@@ -1267,7 +1745,7 @@
     disc.textContent = 'Это обучающая модель. Все организации и предложения вымышлены. Приложение не даёт финансовых рекомендаций и не является консультацией.';
     w.appendChild(disc);
     addTabbar(w, 'menu');
-    root.appendChild(w);
+    mountScreen(w);
     if (keepScroll) {
       // Замки прокрутки снимаем (экран пересобран), но само положение
       // страницы возвращаем на место — без плавности: для игрока ничего
@@ -1429,7 +1907,14 @@
     // умеет заменять узлы — тогда обычная сборка меню и есть правильный
     // путь: результат тот же, просто дороже.
     if (!parent || typeof parent.replaceChild !== 'function') { renderMenu(true); return; }
-    parent.replaceChild(buildScenarioSection(), old);
+    // Высоту держим на кадр, пока новый список встаёт на место: иначе
+    // страница на миг становится короче и прокрутка прыгает.
+    var oldH = old.getBoundingClientRect ? old.getBoundingClientRect().height : 0;
+    var fresh = buildScenarioSection();
+    fresh.classList.add('sc-swap');
+    if (oldH && fresh.style) fresh.style.minHeight = oldH + 'px';
+    parent.replaceChild(fresh, old);
+    if (fresh.style) setTimeout(function () { fresh.style.minHeight = ''; }, 260);
     var nameNode = document.getElementById('cta-name');
     if (nameNode) nameNode.textContent = G.picked ? G.picked.title : '—';
     var hpGo = document.querySelector('.hp-go span');
@@ -1942,6 +2427,10 @@
         // (переход ещё не отключён), и дальше его можно тащить.
         grabDelta = 0;
         var i = nearestIndex(p);
+        // Закрытый уровень не показываем даже на миг: раньше кружок прыгал
+        // на «Адскую жизнь» и возвращался только после отпускания.
+        var topOpen = maxOpenIndex();
+        if (i > topOpen) { i = topOpen; showLockHint(); }
         if (i !== shown) { paint(i); MaxBridge.hapticSelect(); }
       }
 
@@ -1969,6 +2458,7 @@
       else if (e.key === 'End') i = count - 1;
       else return;
       e.preventDefault();
+      if (i > maxOpenIndex()) { showLockHint(); i = maxOpenIndex(); }
       if (i === shown) return;
       MaxBridge.hapticSelect();
       commit(i);
@@ -2074,134 +2564,211 @@
    * Жеребьёвка.
    *
    * Кубик бросается ТОЛЬКО среди сценариев выбранного уровня: уровень
-   * давления игрок выбирает сам, это решение про сложность, а не про
-   * сюжет, и подменять его случайностью нельзя.
+   * давления игрок выбирает сам, это решение про сложность, а не про сюжет.
    *
-   * Партию бросок тоже не начинает: сначала по карточкам пробегает
-   * подсветка, затем выбор останавливается на одной, и только после
-   * этого кнопка «Начать партию» снова оживает. Игрок видит, что именно
-   * ему выпало, и может передумать.
+   * Раньше подсветка бегала по карточкам прямо в списке, а экран ехал
+   * следом. На телефоне список свёрнут до четырёх карточек — и в пяти
+   * бросках из восьми выпадал сценарий из свёрнутой части: подсветка
+   * уходила в невидимое, и что выпало, было не понять.
+   *
+   * Теперь бросок — отдельное окно с барабаном: названия сценариев едут
+   * под стеклянной линзой, замедляются и защёлкиваются на выпавшем.
+   * Ниже раскрывается карточка выпавшего сценария и две кнопки:
+   * «Играть» и «Ещё раз». Закрыли окно — сценарий выбран в списке,
+   * его карточка развёрнута и выведена на середину экрана.
    */
+  var ROLL_ROW = 58;
+
   function rollRandom() {
     if (G.rolling) return;
-
     var list = visibleScenarios();
-    var cards = document.querySelectorAll('.scenario-card');
-    if (!list.length || !cards.length) return;
-
-    // Тот же сценарий два раза подряд выглядит как сломанный кубик,
-    // поэтому текущий выбор из жеребьёвки исключаем.
-    var pool = list.filter(function (x) { return x !== G.picked; });
-    if (!pool.length) pool = list;
-    var target = pool[Math.floor(Math.random() * pool.length)];
-    var finalIdx = list.indexOf(target);
+    if (!list.length) return;
     MaxBridge.haptic('medium');
-
-    if (reducedMotion()) { selectScenario(target); flashPicked(cards[finalIdx]); return; }
-
-    var startIdx = Math.max(0, list.indexOf(G.picked));
-
     G.rolling = true;
     setCtaBusy(true);
-    G.picked = null;
-    paintPicked();
 
-    /* Барабан идёт по списку подряд, карточка за карточкой, а не прыгает
-       по случайным номерам. Так у движения есть направление: экран едет
-       следом ровно с той же скоростью и ни разу не перескакивает через
-       полсписка. Число шагов подбирается так, чтобы барабан остановился
-       точно на выпавшей карточке. */
-    var n = cards.length;
-    var least = 9 + Math.floor(Math.random() * 4);
-    var steps = least + (((finalIdx - startIdx - least) % n) + n) % n;
+    var level = C.levels.filter(function (l) { return l.id === G.level; })[0];
+    var wrap = el('div', 'modal-wrap roll-wrap');
+    var card = el('div', 'roll-card');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', 'Случайный сценарий');
 
-    var follow = startFollow();
-    var step = 0;
+    var head = el('div', 'roll-head');
+    var kick = el('div', 'modal-kicker');
+    kick.appendChild(icon('dice'));
+    kick.appendChild(el('span', null, 'случайный сценарий' + (level ? ' · ' + level.title : '')));
+    head.appendChild(kick);
+    var x = el('button', 'roll-x');
+    x.setAttribute('aria-label', 'Закрыть');
+    x.appendChild(icon('close'));
+    head.appendChild(x);
+    card.appendChild(head);
 
-    (function tick() {
-      for (var i = 0; i < cards.length; i++) cards[i].classList.remove('rolling');
-      var idx = (startIdx + step) % n;
-      cards[idx].classList.add('rolling');
-      follow.to(cards[idx]);
-      MaxBridge.haptic('soft');
+    /* Барабан: список повторён несколько раз, чтобы ему было куда ехать */
+    var win = el('div', 'roll-window');
+    var strip = el('div', 'roll-strip');
+    var REPEAT = 7;
+    for (var r = 0; r < REPEAT; r++) {
+      list.forEach(function (sc, i) {
+        var row = el('div', 'roll-item');
+        row.appendChild(el('span', 'ri-num', String(i + 1).padStart(2, '0')));
+        row.appendChild(el('span', 'ri-title', sc.title));
+        row.appendChild(buildStars(sc));
+        strip.appendChild(row);
+      });
+    }
+    win.appendChild(strip);
+    win.appendChild(el('i', 'roll-lens'));
+    card.appendChild(win);
 
-      if (step >= steps) {
-        setTimeout(function () {
-          cards[idx].classList.remove('rolling');
-          follow.stop();
-          G.rolling = false;
-          setCtaBusy(false);
-          selectScenario(target);
-          flashPicked(cards[idx]);
-          MaxBridge.haptic('rigid');
-        }, 260);
-        return;
+    var result = el('div', 'roll-result');
+    card.appendChild(result);
+
+    var acts = el('div', 'roll-actions');
+    var again = el('button', 'ghost-btn roll-again');
+    again.appendChild(icon('dice'));
+    again.appendChild(el('span', null, 'Ещё раз'));
+    var play = el('button', 'primary-btn roll-play');
+    play.appendChild(el('span', null, 'Играть'));
+    play.appendChild(icon('arrow'));
+    acts.appendChild(again);
+    acts.appendChild(play);
+    card.appendChild(acts);
+
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    lockScroll(true);
+    requestAnimationFrame(function () { wrap.classList.add('in'); });
+
+    var n = list.length;
+    var pos = Math.max(0, list.indexOf(G.picked));   // строка под линзой
+    var target = null;
+    var spinning = false;
+    var anim = null;
+
+    function offsetFor(index) {
+      // Линза — по центру окна высотой в три строки
+      return -(index * ROLL_ROW) + ROLL_ROW;
+    }
+    function place(index) {
+      strip.style.transform = 'translate3d(0,' + offsetFor(index) + 'px,0)';
+    }
+    place(pos);
+
+    function paintResult(sc) {
+      result.innerHTML = '';
+      result.appendChild(el('div', 'rr-tag', sc.tagline));
+      var meta = el('div', 'rr-meta');
+      meta.appendChild(metaChip('clock', sc.months + ' мес'));
+      var best = Store.data.best[sc.id];
+      meta.appendChild(metaChip(best != null ? 'flag' : 'spark',
+        best != null ? 'рекорд ' + fmtShort(best) : 'ещё не играли'));
+      result.appendChild(meta);
+      var goal = el('div', 'rr-goal');
+      goal.appendChild(icon('flag'));
+      goal.appendChild(el('span', null, sc.goalText));
+      result.appendChild(goal);
+    }
+
+    function spin() {
+      if (spinning) return;
+      spinning = true;
+      card.classList.remove('done');
+      card.classList.add('spinning');
+      again.disabled = true;
+      play.disabled = true;
+      var cur = list[pos % n];
+      var pool = list.filter(function (sc) { return sc !== cur; });
+      if (!pool.length) pool = list;
+      target = pool[Math.floor(Math.random() * pool.length)];
+      var finalIdx = list.indexOf(target);
+      // От текущей строки — минимум три полных круга вниз по списку
+      var startRow = pos % n;
+      var endRow = (REPEAT - 2) * n + finalIdx;
+      if (endRow - startRow < 3 * n) endRow += n;
+      if (endRow >= REPEAT * n) endRow -= n;
+      place(startRow);
+
+      if (reducedMotion() || !strip.animate) {
+        pos = endRow; place(pos); land(); return;
       }
-      step++;
-      // Замедляющийся барабан: шаги удлиняются к концу, поэтому остановка
-      // читается как остановка, а не как обрыв анимации.
-      setTimeout(tick, 42 + 215 * Math.pow(step / steps, 2.6));
-    })();
+      var from = offsetFor(startRow), to = offsetFor(endRow);
+      anim = strip.animate(
+        [{ transform: 'translate3d(0,' + from + 'px,0)' }, { transform: 'translate3d(0,' + to + 'px,0)' }],
+        { duration: 2300 + Math.min(900, n * 30), easing: 'cubic-bezier(.12,.66,.14,1)', fill: 'forwards' });
+
+      // Щелчки барабана: тактильный отклик на каждой строке под линзой
+      var lastRow = startRow, lastBuzz = 0;
+      (function watch() {
+        if (!spinning) return;
+        var m = new DOMMatrixReadOnly(getComputedStyle(strip).transform);
+        var row = Math.round((ROLL_ROW - m.m42) / ROLL_ROW);
+        if (row !== lastRow) {
+          lastRow = row;
+          var now = Date.now();
+          if (now - lastBuzz > 45) { MaxBridge.hapticSelect(); lastBuzz = now; }
+        }
+        requestAnimationFrame(watch);
+      })();
+
+      anim.onfinish = function () { pos = endRow; place(pos); anim.cancel(); anim = null; land(); };
+    }
+
+    function land() {
+      spinning = false;
+      var rows = strip.children;
+      for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('hit', i === pos);
+      card.classList.remove('spinning');
+      card.classList.add('done');
+      paintResult(target);
+      again.disabled = false;
+      play.disabled = false;
+      MaxBridge.hapticNotify('success');
+      selectScenario(target);
+      play.focus({ preventScroll: true });
+    }
+
+    function close(thenPlay) {
+      if (anim) { anim.cancel(); anim = null; }
+      spinning = false;
+      wrap.classList.remove('in');
+      document.removeEventListener('keydown', onKey);
+      setTimeout(function () { wrap.remove(); lockScroll(false); }, 240);
+      G.rolling = false;
+      setCtaBusy(false);
+      if (!target) { paintPicked(); return; }
+      selectScenario(target);
+      if (thenPlay) { startScenario(target); return; }
+      revealPicked();
+    }
+    function onKey(e) { if (e.key === 'Escape') close(false); }
+
+    again.onclick = function () { MaxBridge.haptic('medium'); spin(); };
+    play.onclick = function () { MaxBridge.haptic('medium'); close(true); };
+    x.onclick = function () { close(false); };
+    wrap.onclick = function (e) { if (e.target === wrap && !spinning) close(false); };
+    document.addEventListener('keydown', onKey);
+
+    // Окно сначала появляется, потом барабан трогается — иначе первые
+    // строки проезжают ещё до того, как окно стало видно.
+    setTimeout(spin, reducedMotion() ? 0 : 260);
   }
 
-  /**
-   * Ведущая прокрутка на время жеребьёвки.
-   *
-   * Экран не «догоняет» подсветку рывками к каждой новой карточке, а
-   * непрерывно едет к ней: каждый кадр остаток пути сокращается на долю,
-   * а новая цель просто заменяет старую. Барабан успевает уйти дальше
-   * раньше, чем экран доехал, — и движение получается одним плавным
-   * ходом вдоль списка, без остановок и рывков на каждой карточке.
-   *
-   * Любое движение самого игрока — колесо, палец, клавиша — ведение
-   * отменяет: перебивать человека, который смотрит в другое место, нельзя.
-   */
-  function startFollow() {
-    var raf = 0, target = window.scrollY, live = true;
-
-    function maxY() {
-      return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  /** Выпавшая карточка: развернуть, если свёрнута, и вывести на середину. */
+  function revealPicked() {
+    var list = visibleScenarios();
+    var cards = document.querySelectorAll('.scenario-card');
+    var card = cards[list.indexOf(G.picked)];
+    if (!card) return;
+    if (card.classList.contains('sc-folded')) {
+      // Свёрнутая часть списка: пересобираем блок — выбранный сценарий
+      // в нём всегда развёрнут, а счётчик «Ещё N» становится честным.
+      refreshScenarios();
+      card = document.querySelectorAll('.scenario-card')[list.indexOf(G.picked)];
+      if (!card) return;
     }
-
-    function stop() {
-      live = false;
-      if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      window.removeEventListener('wheel', stop);
-      window.removeEventListener('touchstart', stop);
-      window.removeEventListener('keydown', stop);
-    }
-
-    function frame() {
-      if (!live) { raf = 0; return; }
-      var dy = target - window.scrollY;
-      if (Math.abs(dy) < 0.5) { window.scrollTo(0, target); raf = 0; return; }
-      window.scrollTo(0, window.scrollY + dy * 0.17);
-      raf = requestAnimationFrame(frame);
-    }
-
-    if (!reducedMotion() && window.requestAnimationFrame) {
-      window.addEventListener('wheel', stop, { passive: true });
-      window.addEventListener('touchstart', stop, { passive: true });
-      window.addEventListener('keydown', stop);
-    } else {
-      live = false;
-    }
-
-    return {
-      /** Поставить новую цель: середина карточки — середина свободного экрана. */
-      to: function (card) {
-        if (!live || !card) return;
-        var b = card.getBoundingClientRect();
-        var top = stickyTop();
-        // Нижняя панель «Выбран сценарий» закрывает низ экрана, поэтому
-        // серединой считается середина того, что реально видно.
-        var mid = (top + (window.innerHeight - 120)) / 2;
-        target = Math.max(0, Math.min(maxY(),
-          window.scrollY + b.top + b.height / 2 - mid));
-        if (!raf) raf = requestAnimationFrame(frame);
-      },
-      stop: stop
-    };
+    flashPicked(card);
   }
 
   /** Короткая вспышка на выпавшей карточке плюс подводка к ней. */
@@ -2227,18 +2794,7 @@
     if (name && busy) name.textContent = 'бросаем кубик…';
   }
 
-  /*
-   *  ПОКАЗ ИГРЫ
-   *
-   *  Меню объясняло игру словами. Но объяснить решение под давлением
-   *  словами нельзя — его надо принять. Поэтому прямо в шапке живёт
-   *  короткая настоящая партия: те же события, тот же движок, те же
-   *  расчёты, только на несколько ходов.
-   *
-   *  Это не ролик и не заготовленная анимация: игрок сам выбирает,
-   *  а график справа рисует его собственный итог месяц за месяцем.
-   *  Отсюда и переход в полную партию — уже с пониманием, что внутри.
-   */
+  /* Виды событий: подпись над заголовком карточки решения. */
 
   var KIND_LABELS = {
     temptation: 'соблазн', shock: 'неожиданность', offer: 'предложение',
@@ -2253,318 +2809,7 @@
     return KIND_LABELS[ev.kind] || 'событие';
   }
 
-  var DEMO_STEPS = 6;
-
-  function demoScenario() {
-    // Самый мягкий сценарий первого уровня: маленькие суммы,
-    // понятные без объяснений.
-    return scenariosFor(1)[0] || C.scenarios[0];
-  }
-
-  function startDemo() {
-    var sc = demoScenario();
-    var seed = 'demo-' + Math.floor(Math.random() * 100000);
-    G.demo = {
-      seed: seed,
-      built: E.resolveScenario(sc, C.pool, seed),
-      scenario: sc,
-      choices: [],
-      step: 0,
-      last: null
-    };
-    MaxBridge.haptic('medium');
-    renderDemo(true);
-  }
-
-  function stopDemo() {
-    G.demo = null;
-    MaxBridge.haptic('light');
-    renderHeroCopy();
-    renderHeroVisual();
-  }
-
-  /** Пересобирает левую колонку шапки: вступление или показ. */
-  function renderHeroCopy() {
-    var host = document.getElementById('hero-copy');
-    if (!host) return;
-    host.innerHTML = '';
-    host.appendChild(G.demo ? buildDemoPanel() : buildHeroIntro());
-  }
-
-  /** Пересобирает график: декоративный или итог показа. */
-  function renderHeroVisual() {
-    var old = document.querySelector('.hero-visual');
-    if (!old || !old.parentNode) return;
-    var next = G.demo ? buildDemoChart() : buildHeroProgress();
-    old.parentNode.replaceChild(next, old);
-  }
-
-  function renderDemo(fresh) {
-    renderHeroCopy();
-    renderHeroVisual();
-    if (fresh) {
-      var host = document.getElementById('hero-copy');
-      if (host && host.firstChild && host.firstChild.classList) {
-        host.firstChild.classList.add('in');
-      }
-    }
-  }
-
-  /** Текущее состояние показа: движок считает всё по-настоящему. */
-  function demoRun() {
-    return E.simulate(G.demo.built, G.demo.seed, G.demo.choices);
-  }
-
-  function buildDemoPanel() {
-    var box = el('div', 'demo');
-    var run = demoRun();
-    var st = run.state;
-    var done = G.demo.step >= DEMO_STEPS || !run.awaiting || run.finished;
-
-    /* Шапка показа */
-    var top = el('div', 'demo-top');
-    var when = el('span', 'demo-when');
-    when.appendChild(icon('clock'));
-    when.appendChild(el('span', null,
-      'Год ' + (1 + Math.floor(st.month / 12)) + ' · ' + MONTHS_FULL[st.month % 12]));
-    top.appendChild(when);
-
-    var dots = el('span', 'demo-dots');
-    for (var i = 0; i < DEMO_STEPS; i++) {
-      dots.appendChild(el('i', 'dd' + (i < G.demo.step ? ' on' : '')));
-    }
-    top.appendChild(dots);
-
-    var close = el('button', 'demo-close');
-    close.setAttribute('aria-label', 'Выйти из показа');
-    close.appendChild(icon('close'));
-    close.onclick = stopDemo;
-    top.appendChild(close);
-    box.appendChild(top);
-
-    if (done) { box.appendChild(buildDemoFinale(st)); return box; }
-
-    /* Событие */
-    var ev = run.awaiting;
-    var kind = el('span', 'demo-kind kind kind-' + (ev.kind || 'quiet'));
-    kind.appendChild(el('i', 'kind-dot'));
-    kind.appendChild(el('span', null, kindName(ev)));
-    box.appendChild(kind);
-
-    box.appendChild(el('h3', 'demo-title', evalText(ev.title, st)));
-    box.appendChild(el('p', 'demo-text', evalText(ev.text, st)));
-
-    /* Деньги на руках: без них решение не читается */
-    var money = el('div', 'demo-money');
-    money.appendChild(demoCell('На руках', fmt(st.cash)));
-    money.appendChild(demoCell('Резерв', fmt(st.reserve)));
-    money.appendChild(demoCell('Свободно в месяц', fmt(freeMonthly(st))));
-    box.appendChild(money);
-
-    /* Варианты: настоящие, с настоящими последствиями */
-    var list = el('div', 'demo-choices');
-    ev.choices.forEach(function (ch, idx) {
-      var b = el('button', 'demo-choice');
-      b.appendChild(el('span', 'dc-key', String(idx + 1)));
-      var body = el('span', 'dc-body');
-      body.appendChild(el('span', 'dc-text', evalText(ch.label, st)));
-      if (ch.sub) body.appendChild(el('span', 'dc-sub', evalText(ch.sub, st)));
-      b.appendChild(body);
-      b.appendChild(icon('arrow', 'dc-go'));
-      b.onclick = function () { pickDemo(ev, ch); };
-      list.appendChild(b);
-    });
-    box.appendChild(list);
-
-    /* Чем кончился прошлый ход */
-    if (G.demo.last) {
-      var back = el('div', 'demo-echo');
-      back.appendChild(icon(G.demo.last.good ? 'check' : 'alert'));
-      back.appendChild(el('span', null, G.demo.last.text));
-      box.appendChild(back);
-    }
-    return box;
-  }
-
-  function demoCell(lab, val) {
-    var c = el('span', 'dm');
-    c.appendChild(el('span', 'dm-lab', lab));
-    c.appendChild(el('span', 'dm-val', val));
-    return c;
-  }
-
-  /**
-   * Выбор в показе. Считаем настоящим движком и сразу показываем,
-   * что изменилось: цена решения — это и есть вся игра.
-   */
-  function pickDemo(ev, ch) {
-    if (!G.demo) return;
-    var before = demoRun().state;
-    MaxBridge.haptic('rigid');
-
-    G.demo.choices.push({ eventId: ev.id, choiceId: ch.id });
-    G.demo.step++;
-
-    var after = demoRun().state;
-    var dNet = Math.round(E.netWorth(after) - E.netWorth(before));
-    var dCalm = Math.round(after.calm - before.calm);
-    var parts = [];
-    if (Math.abs(dNet) >= 500) parts.push('капитал ' + (dNet > 0 ? '+' : '−') + fmt(Math.abs(dNet)));
-    if (Math.abs(dCalm) >= 2) parts.push('спокойствие ' + (dCalm > 0 ? '+' : '−') + Math.abs(dCalm));
-    var debt = Math.round(E.debtBalanceTotal(after) - E.debtBalanceTotal(before));
-    if (debt > 500) parts.push('долг +' + fmt(debt));
-
-    G.demo.last = {
-      good: dNet >= 0 && debt <= 0,
-      text: parts.length
-        ? 'Прошёл месяц: ' + parts.join(', ')
-        : 'Прошёл месяц: деньги на месте, но время потрачено'
-    };
-
-    var panel = document.querySelector('.demo');
-    if (panel) panel.classList.add('turning');
-    setTimeout(function () { if (G.demo) renderDemo(); }, 220);
-  }
-
-  function buildDemoFinale(st) {
-    var box = el('div', 'demo-end');
-    box.appendChild(el('div', 'de-lab', 'Это был показ'));
-    // Решений больше, чем месяцев: в одном месяце кроме крупной ситуации
-    // случаются и мелкие. Говорим и то, и другое — иначе цифра «3 месяца»
-    // после шести выборов выглядит как ошибка счёта.
-    box.appendChild(el('h3', 'de-title',
-      G.demo.step + ' ' + plural(G.demo.step, 'решение', 'решения', 'решений') + ' за ' +
-      st.month + ' ' + plural(st.month, 'месяц', 'месяца', 'месяцев')));
-
-    var figs = el('div', 'de-figs');
-    figs.appendChild(demoCell('Капитал', fmt(E.netWorth(st))));
-    figs.appendChild(demoCell('Резерв', fmt(st.reserve)));
-    figs.appendChild(demoCell('Спокойствие', Math.round(st.calm)));
-    box.appendChild(figs);
-
-    box.appendChild(el('p', 'de-text',
-      'Впереди ещё ' + (60 - st.month) + ' ' + plural(60 - st.month, 'месяц', 'месяца', 'месяцев') +
-      ', и каждое решение тянет за собой следующее. ' +
-      'Счёт приходит в конце, и он всегда подробный.'));
-
-    var acts = el('div', 'de-acts');
-    var play = el('button', 'primary-btn');
-    play.appendChild(el('span', null, 'Играть по-настоящему'));
-    play.appendChild(icon('arrow'));
-    play.onclick = function () {
-      var sc = G.demo ? G.demo.scenario : demoScenario();
-      G.demo = null;
-      MaxBridge.haptic('medium');
-      startScenario(sc);
-    };
-    acts.appendChild(play);
-
-    var again = el('button', 'ghost-btn');
-    again.appendChild(icon('refresh'));
-    again.appendChild(el('span', null, 'Ещё раз'));
-    again.onclick = startDemo;
-    acts.appendChild(again);
-    box.appendChild(acts);
-    return box;
-  }
-
-
-  /*
-   *  График показа: не украшение, а итог именно этой партии.
-   *  Сыгранные месяцы — сплошной линией, остаток пути — пунктиром
-   *  от последней точки: видно, что впереди ещё почти пять лет.
-   */
-
-  function buildDemoChart() {
-    var wrap = el('div', 'hero-visual demo-chart');
-    /* Окно графика — первый год, а не все пять. Шесть месяцев из
-       шестидесяти занимали десятую часть ширины и выглядели как
-       случайная закорючка у левого края; на годовом окне видно форму. */
-    var W = 440, H = 250, MONTHS = 13;
-    var x0 = 24, x1 = W - 24, top = 22, base = 198;
-
-    var run = demoRun();
-    var hist = run.history || [];
-    var vals = hist.map(function (h) { return h.netWorth; });
-    if (vals.length < 2) vals = [0, 0];
-
-    /* Шкала не подгоняется под сыгранные месяцы вплотную: иначе первые
-       два хода превращают линию в вертикальный скачок во весь график.
-       Держим запас сверху и снизу, и он растёт вместе с партией. */
-    var start = vals[0];
-    var lo = Math.min.apply(null, vals.concat([start]));
-    var hi = Math.max.apply(null, vals.concat([start]));
-    var mid = (hi + lo) / 2;
-    var range = Math.max(hi - lo, Math.abs(start) * 0.8, 90000);
-    lo = mid - range; hi = mid + range;
-
-    function px(m) { return x0 + (x1 - x0) * m / (MONTHS - 1); }
-    function py(v) { return base - (base - top) * (v - lo) / (hi - lo || 1); }
-
-    var svg = svgEl('svg', {
-      viewBox: '0 0 ' + W + ' ' + H, 'class': 'hero-svg', role: 'img',
-      'aria-label': 'Ваш капитал по месяцам в показе игры'
-    });
-    svg.appendChild(svgEl('rect', { x: 2, y: 2, width: W - 4, height: base + 34, rx: 18, 'class': 'hv-plate' }));
-    [0, 1, 2].forEach(function (i) {
-      var y = top + 14 + i * 54;
-      svg.appendChild(svgEl('line', { x1: x0 - 6, x2: x1 + 6, y1: y, y2: y, 'class': 'hv-rule' }));
-    });
-    for (var y2 = 3; y2 < MONTHS; y2 += 3) {
-      var gx = px(y2);
-      svg.appendChild(svgEl('line', { x1: gx, x2: gx, y1: top - 6, y2: base + 4, 'class': 'hv-grid' }));
-    }
-
-    // Линия «с чего начали»: всё, что выше неё, — заработанное
-    svg.appendChild(svgEl('line', {
-      x1: x0 - 6, x2: x1 + 6, y1: py(start), y2: py(start), 'class': 'hv-flat'
-    }));
-
-    var pts = vals.slice(0, MONTHS).map(function (v, m) { return { x: px(m), y: py(v) }; });
-    var d = smoothPath(pts);
-    var last = pts[pts.length - 1];
-
-    svg.appendChild(svgEl('path', {
-      d: d + ' L' + last.x.toFixed(1) + ' ' + py(start) + ' L' + pts[0].x.toFixed(1) + ' ' + py(start) + ' Z',
-      'class': 'hv-area'
-    }));
-    svg.appendChild(svgEl('path', { d: d, 'class': 'hv-line demo' }));
-
-    // Дорога, которая ещё впереди
-    if (pts.length < MONTHS) {
-      svg.appendChild(svgEl('path', {
-        d: 'M' + last.x.toFixed(1) + ' ' + last.y.toFixed(1) + ' L' + px(MONTHS - 1) + ' ' + last.y.toFixed(1),
-        'class': 'hv-rest'
-      }));
-    }
-
-    var head = svgEl('g', { 'class': 'hv-head' });
-    head.appendChild(svgEl('circle', { cx: last.x, cy: last.y, r: 7, 'class': 'hv-dot-bg' }));
-    head.appendChild(svgEl('circle', { cx: last.x, cy: last.y, r: 7, 'class': 'hv-dot' }));
-    svg.appendChild(head);
-
-    [0, 3, 6, 9, 12].forEach(function (mo) {
-      var t = svgEl('text', {
-        x: px(mo), y: base + 24, 'class': 'hv-year',
-        'text-anchor': mo === 0 ? 'start' : (mo === 12 ? 'end' : 'middle')
-      });
-      t.textContent = mo === 0 ? 'старт' : 'мес ' + mo;
-      svg.appendChild(t);
-    });
-    wrap.appendChild(svg);
-
-    var legend = el('div', 'hv-legend');
-    legend.appendChild(legendItem('solid', 'Ваш капитал'));
-    legend.appendChild(legendItem('dashed', 'С чего начали'));
-    var now = el('span', 'hv-hint');
-    now.textContent = fmt(Math.round(vals[vals.length - 1]));
-    legend.appendChild(now);
-    wrap.appendChild(legend);
-    return wrap;
-  }
-
-
-  /** Вступление: то, что видно до нажатия «Показ игры». */
+  /** Вступление на главном экране: что это за игра и как устроена партия. */
   function buildHeroIntro() {
     var box = el('div', 'hero-intro');
     box.appendChild(el('div', 'hero-kicker', 'Финансовый симулятор'));
@@ -2599,6 +2844,63 @@
       steps.appendChild(li);
     });
     box.appendChild(steps);
+    return box;
+  }
+
+  /** Карточка «Продолжить партию» на главном экране. */
+  function buildResumeCard(rec) {
+    var sc = rec.scenario;
+    var box = el('section', 'resume-card');
+    var frac = clamp((rec.month + 1) / (sc.months || 60), 0, 1);
+
+    var svgNs = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', '0 0 52 52');
+    svg.setAttribute('class', 'rc-ring');
+    svg.setAttribute('aria-hidden', 'true');
+    var len = 2 * Math.PI * 22;
+    [['rc-bg', 1], ['rc-fg', frac]].forEach(function (c) {
+      var ci = document.createElementNS(svgNs, 'circle');
+      ci.setAttribute('cx', '26'); ci.setAttribute('cy', '26'); ci.setAttribute('r', '22');
+      ci.setAttribute('class', c[0]);
+      ci.setAttribute('stroke-dasharray', len.toFixed(1));
+      ci.setAttribute('stroke-dashoffset', (len * (1 - c[1])).toFixed(1));
+      svg.appendChild(ci);
+    });
+    var ringBox = el('div', 'rc-ring-box');
+    ringBox.appendChild(svg);
+    ringBox.appendChild(el('span', 'rc-month', String(rec.month + 1)));
+    box.appendChild(ringBox);
+
+    var tx = el('div', 'rc-tx');
+    tx.appendChild(el('div', 'rc-kicker', 'Незаконченная партия'));
+    tx.appendChild(el('div', 'rc-title', sc.title));
+    tx.appendChild(el('div', 'rc-sub', 'Месяц ' + (rec.month + 1) + ' из ' + sc.months +
+      (rec.cash != null ? ' · на руках ' + fmt(rec.cash) : '')));
+    box.appendChild(tx);
+
+    var acts = el('div', 'rc-actions');
+    var go = el('button', 'primary-btn rc-go');
+    go.appendChild(el('span', null, 'Продолжить'));
+    go.appendChild(icon('arrow'));
+    go.onclick = function () { MaxBridge.haptic('medium'); resumeGame(rec); };
+    var drop = el('button', 'rc-drop');
+    drop.setAttribute('aria-label', 'Бросить партию');
+    drop.setAttribute('title', 'Бросить партию');
+    drop.appendChild(icon('close'));
+    drop.onclick = function () {
+      MaxBridge.haptic('light');
+      confirmSheet({
+        icon: 'trash', danger: true, kicker: 'незаконченная партия',
+        title: 'Бросить «' + sc.title + '»?',
+        text: 'Партия остановлена на месяце ' + (rec.month + 1) + '. Если бросить, продолжить её уже не получится.',
+        ok: 'Бросить партию', cancel: 'Оставить',
+        onOk: function () { Current.clear(); renderMenu(true); }
+      });
+    };
+    acts.appendChild(go);
+    acts.appendChild(drop);
+    box.appendChild(acts);
     return box;
   }
 
@@ -2661,12 +2963,6 @@
     return c;
   }
 
-  function heroChip(ic, text) {
-    var c = el('span', 'hero-chip');
-    c.appendChild(icon(ic));
-    c.appendChild(el('span', null, text));
-    return c;
-  }
 
   function metaChip(ic, text) {
     var c = el('span', 'chip');
@@ -2737,197 +3033,6 @@
       if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
     }
     return n;
-  }
-
-  /** Плавная интерполяция по опорным точкам: между ними — кубика, не ломаная. */
-  function interpolate(points, months) {
-    var out = [];
-    for (var m = 0; m < months; m++) {
-      var i = 0;
-      while (i < points.length - 2 && points[i + 1][0] < m) i++;
-      var p0 = points[Math.max(0, i - 1)], p1 = points[i];
-      var p2 = points[Math.min(points.length - 1, i + 1)];
-      var p3 = points[Math.min(points.length - 1, i + 2)];
-      var span = p2[0] - p1[0] || 1;
-      var t = Math.min(1, Math.max(0, (m - p1[0]) / span));
-      var t2 = t * t, t3 = t2 * t;
-      // Кэтмулл-Ром: кривая проходит ровно через опорные точки
-      out.push(0.5 * ((2 * p1[1]) +
-        (-p0[1] + p2[1]) * t +
-        (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
-        (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3));
-    }
-    return out;
-  }
-
-  /** Ломаная по точкам, сглаженная кубическими сегментами. */
-  function smoothPath(pts) {
-    if (!pts.length) return '';
-    var d = 'M' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1);
-    for (var i = 0; i < pts.length - 1; i++) {
-      var p0 = pts[i - 1] || pts[i], p1 = pts[i];
-      var p2 = pts[i + 1], p3 = pts[i + 2] || p2;
-      var c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
-      var c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
-      d += ' C' + c1x.toFixed(1) + ' ' + c1y.toFixed(1) +
-           ',' + c2x.toFixed(1) + ' ' + c2y.toFixed(1) +
-           ',' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1);
-    }
-    return d;
-  }
-
-  /* Итог партии по месяцам, в тысячах рублей. Числа выдуманы и подобраны
-     под типичную партию: провал на второй год, разгон после третьего. */
-  var HERO_PLAN = [[0, 18], [7, 118], [13, 96], [19, 64], [27, 306],
-                   [35, 508], [43, 688], [51, 1040], [59, 1460]];
-  var HERO_DRIFT = [[0, 18], [12, 44], [24, 30], [36, 6], [48, -34], [59, -96]];
-
-  function buildHeroPath() {
-    var wrap = el('div', 'hero-visual');
-    var W = 440, H = 250, MONTHS = 60;
-    var x0 = 24, x1 = W - 24, top = 22, base = 198;
-
-    var plan = interpolate(HERO_PLAN, MONTHS);
-    var drift = interpolate(HERO_DRIFT, MONTHS);
-    var lo = Math.min.apply(null, drift), hi = Math.max.apply(null, plan);
-    function px(m) { return x0 + (x1 - x0) * m / (MONTHS - 1); }
-    function py(v) { return base - (base - top) * (v - lo) / (hi - lo || 1); }
-
-    var planPts = plan.map(function (v, m) { return { x: px(m), y: py(v) }; });
-    var driftPts = drift.map(function (v, m) { return { x: px(m), y: py(v) }; });
-
-    var svg = svgEl('svg', {
-      viewBox: '0 0 ' + W + ' ' + H, 'class': 'hero-svg', role: 'img',
-      'aria-label': 'График: путь с решениями против пути без решений за пять лет'
-    });
-
-    svg.appendChild(svgEl('rect', { x: 2, y: 2, width: W - 4, height: base + 34, rx: 18, 'class': 'hv-plate' }));
-
-    [0, 1, 2].forEach(function (i) {
-      var y = top + 14 + i * 54;
-      svg.appendChild(svgEl('line', { x1: x0 - 6, x2: x1 + 6, y1: y, y2: y, 'class': 'hv-rule' }));
-    });
-    for (var y2 = 1; y2 < 5; y2++) {
-      var gx = px(y2 * 12);
-      svg.appendChild(svgEl('line', { x1: gx, x2: gx, y1: top - 6, y2: base + 4, 'class': 'hv-grid' }));
-    }
-    svg.appendChild(svgEl('line', { x1: x0 - 6, x2: x1 + 6, y1: py(0), y2: py(0), 'class': 'hv-base' }));
-
-    var planD = smoothPath(planPts);
-    svg.appendChild(svgEl('path', { d: smoothPath(driftPts), 'class': 'hv-flat' }));
-    svg.appendChild(svgEl('path', {
-      d: planD + ' L' + planPts[planPts.length - 1].x.toFixed(1) + ' ' + base + ' L' + planPts[0].x.toFixed(1) + ' ' + base + ' Z',
-      'class': 'hv-area'
-    }));
-    svg.appendChild(svgEl('path', { d: planD, 'class': 'hv-line' }));
-
-    // Годовые отметки на линии решений
-    [12, 24, 36, 48].forEach(function (m, i) {
-      var g = svgEl('g', { 'class': 'hv-node', 'data-i': String(i) });
-      g.appendChild(svgEl('circle', { cx: planPts[m].x, cy: planPts[m].y, r: 5.5, 'class': 'hv-dot-bg' }));
-      g.appendChild(svgEl('circle', { cx: planPts[m].x, cy: planPts[m].y, r: 5.5, 'class': 'hv-dot' }));
-      svg.appendChild(g);
-    });
-
-    var last = planPts[planPts.length - 1];
-    var coin = svgEl('g', { 'class': 'hv-coin' });
-    coin.appendChild(svgEl('circle', { cx: last.x, cy: last.y, r: 13, 'class': 'hv-coin-face' }));
-    coin.appendChild(svgEl('path', {
-      d: 'M' + (last.x - 5) + ' ' + (last.y + 4) + ' L' + (last.x - 1) + ' ' + (last.y - 3) +
-         ' L' + (last.x + 2) + ' ' + (last.y + 1) + ' L' + (last.x + 6) + ' ' + (last.y - 7),
-      'class': 'hv-coin-mark'
-    }));
-    svg.appendChild(coin);
-
-    for (var yl = 0; yl < 5; yl++) {
-      var t = svgEl('text', { x: px(yl * 12 + 6), y: base + 24, 'class': 'hv-year', 'text-anchor': 'middle' });
-      t.textContent = 'год ' + (yl + 1);
-      svg.appendChild(t);
-    }
-
-    /* Слой наведения */
-
-    var hover = svgEl('g', { 'class': 'hv-hover' });
-    var vline = svgEl('line', { x1: 0, x2: 0, y1: top - 10, y2: base + 6, 'class': 'hv-vline' });
-    var markPlan = svgEl('circle', { r: 7, 'class': 'hv-mark plan' });
-    var markDrift = svgEl('circle', { r: 5.5, 'class': 'hv-mark drift' });
-    hover.appendChild(vline);
-    hover.appendChild(markDrift);
-    hover.appendChild(markPlan);
-    svg.appendChild(hover);
-
-    wrap.appendChild(svg);
-
-    var tip = el('div', 'hv-tip');
-    tip.innerHTML =
-      '<div class="hvt-when"></div>' +
-      '<div class="hvt-row plan"><i></i><span class="hvt-lab">С решениями</span><b class="hvt-val"></b></div>' +
-      '<div class="hvt-row drift"><i></i><span class="hvt-lab">Без них</span><b class="hvt-val"></b></div>' +
-      '<div class="hvt-gap"></div>';
-    wrap.appendChild(tip);
-
-    var legend = el('div', 'hv-legend');
-    legend.appendChild(legendItem('solid', 'Путь с решениями'));
-    legend.appendChild(legendItem('dashed', 'Если ничего не менять'));
-    legend.appendChild(el('span', 'hv-hint', 'Наведите на график'));
-    wrap.appendChild(legend);
-
-    /* Курсор приходит в пикселях экрана, а рисунок живёт в координатах
-       viewBox: пересчитываем через фактическую ширину блока. */
-    function monthAt(clientX) {
-      var box = svg.getBoundingClientRect();
-      if (!box.width) return null;
-      var vx = (clientX - box.left) / box.width * W;
-      var m = Math.round((vx - x0) / (x1 - x0) * (MONTHS - 1));
-      return Math.min(MONTHS - 1, Math.max(0, m));
-    }
-
-    function show(m) {
-      var pp = planPts[m], dp = driftPts[m];
-      vline.setAttribute('x1', pp.x); vline.setAttribute('x2', pp.x);
-      markPlan.setAttribute('cx', pp.x); markPlan.setAttribute('cy', pp.y);
-      markDrift.setAttribute('cx', dp.x); markDrift.setAttribute('cy', dp.y);
-      wrap.classList.add('live');
-
-      var year = Math.floor(m / 12) + 1, mon = m % 12 + 1;
-      tip.querySelector('.hvt-when').textContent = 'Год ' + year + ' · месяц ' + mon;
-      tip.querySelector('.plan .hvt-val').textContent = fmtK(plan[m]);
-      tip.querySelector('.drift .hvt-val').textContent = fmtK(drift[m]);
-      tip.querySelector('.hvt-gap').textContent = 'Разница ' + fmtK(plan[m] - drift[m]);
-
-      // Подсказка не должна вылезать за края блока
-      var rel = (pp.x - x0) / (x1 - x0);
-      tip.style.left = (rel * 100).toFixed(1) + '%';
-      tip.classList.toggle('flip', rel > 0.62);
-    }
-
-    function hide() { wrap.classList.remove('live'); }
-
-    svg.addEventListener('pointermove', function (e) {
-      var m = monthAt(e.clientX);
-      if (m != null) show(m);
-    });
-    svg.addEventListener('pointerleave', hide);
-    svg.addEventListener('pointerdown', function (e) {
-      var m = monthAt(e.clientX);
-      if (m != null) show(m);
-    });
-
-    return wrap;
-  }
-
-  /** Суммы на графике — в тысячах: «1 460 тыс ₽» читается с последнего ряда. */
-  function fmtK(v) {
-    var n = Math.round(v);
-    var sign = n < 0 ? '−' : '';
-    return sign + Math.abs(n).toLocaleString('ru-RU') + ' тыс ₽';
-  }
-
-  function legendItem(kind, text) {
-    var it = el('span', 'hv-lg');
-    it.appendChild(el('i', 'hv-lg-line ' + kind));
-    it.appendChild(el('span', null, text));
-    return it;
   }
 
   /*
@@ -3028,7 +3133,7 @@
     pm.appendChild(el('span', 'ap-val', opened + '/' + total));
     pm.appendChild(el('span', 'ap-lab', 'прогресс'));
     prof.appendChild(pm);
-    prof.onclick = function () { MaxBridge.haptic('light'); showProfile(); };
+    prof.onclick = function () { MaxBridge.haptic('light'); renderProfile(); };
     nav.appendChild(prof);
 
     bar.appendChild(nav);
@@ -3126,7 +3231,7 @@
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
     addTabbar(w, 'library');
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
     if (focusCard) {
       var node = focusCard;
@@ -3141,7 +3246,13 @@
     var w = el('div', 'screen about-screen');
     w.appendChild(buildAppbar());
     var wrap = el('div', 'menu-wrap');
-    wrap.appendChild(header('О приложении', 'Обучающий симулятор финансовых решений'));
+    wrap.appendChild(header('Настройки', 'Оформление, данные и сведения о приложении'));
+
+    var lookSec = el('section', 'look-section');
+    lookSec.appendChild(el('div', 'section-label', 'Оформление'));
+    lookSec.appendChild(buildLookPicker());
+    wrap.appendChild(lookSec);
+    wrap.appendChild(el('div', 'section-label', 'О приложении'));
 
     function block(title, text) {
       var b = el('div', 'about-block');
@@ -3160,8 +3271,10 @@
       'Ставки и цены выбраны для наглядности и не отражают конкретные рыночные условия.'));
 
     cols.appendChild(block('Данные',
-      'Прогресс хранится только в этом браузере или приложении, на вашем устройстве. ' +
-      'Приложение не собирает персональные данные, не запрашивает номер телефона и не передаёт ничего на сервер.'));
+      'Прогресс хранится на вашем устройстве. Если игра открыта в MAX, партии, награды и карточки знаний ' +
+      'сохраняются ещё и на сервере игры — чтобы не потеряться при смене телефона. Из профиля MAX берутся только ' +
+      'имя и аватарка (их можно скрыть в таблице лидеров), номер телефона не запрашивается. ' +
+      'Удалить всё — и на устройстве, и на сервере — можно кнопкой ниже.'));
 
     cols.appendChild(block('Разработчик',
       'Учебный проект. Перед публикацией в MAX здесь должны быть указаны реальные сведения о правообладателе, ' +
@@ -3175,20 +3288,13 @@
     var del = el('button', 'danger-btn');
     del.appendChild(icon('trash'));
     del.appendChild(el('span', null, 'Удалить мой прогресс'));
-    del.onclick = function () {
-      if (confirm('Удалить весь прогресс? Действие необратимо.')) {
-        Store.reset();
-        Leaders.clear();
-        MaxBridge.hapticNotify('warning');
-        renderMenu();
-      }
-    };
+    del.onclick = function () { MaxBridge.haptic('light'); showDeleteSheet(); };
     danger.appendChild(del);
     wrap.appendChild(danger);
 
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
   }
 
@@ -3235,11 +3341,15 @@
       return function () { renderReport(replay); };
     }
     if (G.screen === 'history') return renderHistory;
+    if (G.screen === 'profile') return renderProfile;
     return null;
   }
 
+  /* На телефоне разделы переключает нижняя панель, и кнопка «Назад» в
+     конце раздела её только дублирует. Остаётся она там, где ведёт не
+     в меню, а обратно — например, к итогам партии (класс keep). */
   function backBtn(label) {
-    var b = el('button', 'ghost-btn back-btn');
+    var b = el('button', 'ghost-btn back-btn' + (G.returnTo ? ' keep' : ''));
     b.appendChild(icon('back'));
     b.appendChild(el('span', null, label || 'Назад'));
     b.onclick = function () { MaxBridge.haptic('light'); goBack(); };
@@ -3248,8 +3358,22 @@
 
   /* ИГРА */
 
-  function startScenario(sc) {
+  function startScenario(sc, force) {
     if (sc && levelLocked(sc.level)) { showLockNote(); return; }
+    var saved = !force && Current.load();
+    if (saved) {
+      confirmSheet({
+        icon: 'refresh', kicker: 'незаконченная партия',
+        title: saved.scenario === sc ? 'Начать «' + sc.title + '» заново?' : 'Начать новую партию?',
+        text: '«' + saved.scenario.title + '» остановлена на месяце ' + (saved.month + 1) + ' из ' + saved.scenario.months +
+          '. Если начать ' + (saved.scenario === sc ? 'заново' : 'новую') + ', та партия пропадёт.',
+        ok: saved.scenario === sc ? 'Начать заново' : 'Начать «' + sc.title + '»',
+        cancel: saved.scenario === sc ? 'Продолжить с месяца ' + (saved.month + 1) : 'Продолжить ту',
+        onOk: function () { Current.clear(); startScenario(sc, true); },
+        onCancel: function () { resumeGame(saved); }
+      });
+      return;
+    }
     G.scenario = sc;
     G.animating = false;
     G.startedAt = Date.now();
@@ -3262,14 +3386,20 @@
     G.openSheet = null;
     G.timelineFull = false;
     recompute();
+    Current.save();
     renderGame(true);
+  }
+
+  /** Выйти из партии в меню. Партия сохранена — спрашивать не о чем. */
+  function leaveGame() {
+    Current.save();
+    MaxBridge.haptic('light');
+    renderMenu();
   }
 
   function renderGame(fresh) {
     G.screen = 'game';
-    MaxBridge.backButton(true, function () {
-      if (confirm('Выйти из партии? Прогресс этой партии не сохранится.')) renderMenu();
-    });
+    MaxBridge.backButton(true, leaveGame);
 
     if (fresh || !document.getElementById('game-root')) {
       root.innerHTML = '';
@@ -3321,11 +3451,10 @@
       tools.appendChild(buildThemeBtn('hud-exit theme-btn'));
 
       var exit = el('button', 'hud-exit');
-      exit.setAttribute('aria-label', 'Выйти в меню');
+      exit.setAttribute('aria-label', 'Выйти в меню — партия сохранится');
+      exit.setAttribute('title', 'В меню. Партия сохранится, продолжить можно с того же месяца');
       exit.appendChild(icon('close'));
-      exit.onclick = function () {
-        if (confirm('Выйти из партии? Прогресс этой партии не сохранится.')) renderMenu();
-      };
+      exit.onclick = leaveGame;
       tools.appendChild(exit);
       top.appendChild(tools);
 
@@ -3435,7 +3564,7 @@
       body.appendChild(side);
       w.appendChild(body);
 
-      root.appendChild(w);
+      mountScreen(w);
       resetScroll();
     }
 
@@ -4166,6 +4295,7 @@
     t.month = G.run.state.month;
     G.choices.push(t);
     recompute();
+    Current.save();
     updateHud();
     buildTimeline();
     buildMonthStrip();
@@ -5450,6 +5580,7 @@
       var err = E.forecastError(guess, actual);
       G.forecastErrors.push(err);
       Store.addForecast(err);
+      Current.save();
       MaxBridge.hapticNotify(err < 0.2 ? 'success' : 'warning');
 
       box.innerHTML = '';
@@ -5551,6 +5682,7 @@
   function commitChoice(ev, ch) {
     G.choices.push({ eventId: ev.id, choiceId: ch.id });
     recompute();
+    if (G.run.finished) Current.clear(); else Current.save();
     var learned = G.run.state.concepts;
     Store.learnAll(learned);
     updateHud();
@@ -6310,7 +6442,7 @@
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
     addTabbar(w, 'achievements');
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
   }
 
@@ -6350,8 +6482,8 @@
       wrap.appendChild(empty);
       wrap.appendChild(backBtn('В меню'));
       w.appendChild(wrap);
-      addTabbar(w, 'history');
-      root.appendChild(w);
+      addTabbar(w, 'profile');
+      mountScreen(w);
       resetScroll();
       return;
     }
@@ -6402,8 +6534,8 @@
 
     wrap.appendChild(backBtn('В меню'));
     w.appendChild(wrap);
-    addTabbar(w, 'history');
-    root.appendChild(w);
+    addTabbar(w, 'profile');
+    mountScreen(w);
     resetScroll();
   }
 
@@ -6420,6 +6552,67 @@
     return null;
   }
 
+  /**
+   * Горизонтальная лента, которую листают пальцем, мышью и колесом.
+   * Палец листает сам (overflow-x), мышь — перетаскиванием, колесо
+   * переводится в горизонтальную прокрутку. Положение ленты переживает
+   * перерисовку экрана, а выбранный пункт всегда виден.
+   */
+  var dragScrollPos = {};
+  function dragScroll(strip, key) {
+    if (!strip || !strip.addEventListener) return;
+    var down = false, moved = false, x0 = 0, s0 = 0;
+    strip.addEventListener('pointerdown', function (e) {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      down = true; moved = false; x0 = e.clientX; s0 = strip.scrollLeft;
+    });
+    // Слушаем саму ленту, а не окно: экран перерисовывается часто, и
+    // обработчики на window копились бы с каждой перерисовкой.
+    strip.addEventListener('pointermove', function (e) {
+      if (!down) return;
+      var dx = e.clientX - x0;
+      if (!moved && Math.abs(dx) > 4) {
+        moved = true;
+        strip.classList.add('dragging');
+        if (strip.setPointerCapture) strip.setPointerCapture(e.pointerId);
+      }
+      if (moved) strip.scrollLeft = s0 - dx;
+    });
+    function release() {
+      if (!down) return;
+      down = false;
+      strip.classList.remove('dragging');
+    }
+    strip.addEventListener('pointerup', release);
+    strip.addEventListener('pointercancel', release);
+    // Отпустили после перетаскивания — это не нажатие на вкладку
+    strip.addEventListener('click', function (e) {
+      if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; }
+    }, true);
+    strip.addEventListener('wheel', function (e) {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      strip.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }, { passive: false });
+    strip.addEventListener('scroll', function () {
+      dragScrollPos[key] = strip.scrollLeft;
+      strip.classList.toggle('at-start', strip.scrollLeft < 4);
+      strip.classList.toggle('at-end', strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4);
+    }, { passive: true });
+    requestAnimationFrame(function () {
+      if (dragScrollPos[key] != null) strip.scrollLeft = dragScrollPos[key];
+      var on = strip.querySelector('.on');
+      if (on) {
+        var l = on.offsetLeft, r = l + on.offsetWidth;
+        if (l < strip.scrollLeft) strip.scrollLeft = l - 12;
+        else if (r > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = r - strip.clientWidth + 12;
+      }
+      strip.classList.toggle('at-start', strip.scrollLeft < 4);
+      strip.classList.toggle('at-end', strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4);
+    });
+  }
+
   function renderLeaders(tab) {
     G.screen = 'leaders';
     G.leadersTab = tab || G.leadersTab || 'cup';
@@ -6433,19 +6626,30 @@
 
     var me = Leaders.me();
 
-    /* --- Переключатель: соревнование или вообще всё --- */
-    var tabs = el('div', 'sc-filters');
-    [['cup', 'Соревнование'], ['all', 'Все партии']].forEach(function (t) {
+    /* --- Переключатель: соревнование и четыре уровня давления ---
+       Баллы разных уровней не сравнивают: 80 в «Начале» и 80 в «Адской
+       жизни» — разные результаты. Поэтому у каждого уровня своя таблица,
+       и в каждой у игрока одна строка — лучшая. */
+    if (G.leadersTab === 'all') G.leadersTab = 'cup';
+    function query(tab) {
+      return tab === 'cup' ? { cupOnly: true, perPlayer: true } : { level: +String(tab).slice(1), perPlayer: true };
+    }
+    var tabs = el('div', 'sc-filters lead-tabs');
+    var short = { 1: 'Начало', 2: 'Развитие', 3: 'Испытание', 4: 'Адская' };
+    [['cup', 'Соревнование']].concat([1, 2, 3, 4].map(function (l) { return ['l' + l, short[l]]; })).forEach(function (t) {
       var b = el('button', 'sc-filter' + (G.leadersTab === t[0] ? ' on' : ''));
       b.appendChild(el('span', null, t[1]));
-      var n = Leaders.list({ cupOnly: t[0] === 'cup' }).length;
+      var n = Leaders.list(query(t[0])).length;
       b.appendChild(el('span', 'scf-num', String(n)));
       b.onclick = function () { MaxBridge.hapticSelect(); renderLeaders(t[0]); };
       tabs.appendChild(b);
     });
     wrap.appendChild(tabs);
+    dragScroll(tabs, 'leadTabs');
 
-    var rows = Leaders.list({ cupOnly: G.leadersTab === 'cup', limit: 50 });
+    var lq = query(G.leadersTab);
+    lq.limit = 50;
+    var rows = Leaders.list(lq);
 
     if (!rows.length) {
       var empty = el('div', 'leaders-empty');
@@ -6453,7 +6657,7 @@
       var et = el('div', null);
       et.appendChild(el('div', 'le-title', G.leadersTab === 'cup'
         ? 'Соревнование ещё никто не проходил'
-        : 'Здесь появятся доигранные партии'));
+        : 'На этом уровне пока ни одной партии'));
       et.appendChild(el('div', 'le-sub', G.leadersTab === 'cup'
         ? 'Уровень «Соревнование» в меню: один сценарий, одинаковый для всех.'
         : 'Партия попадает в таблицу, когда прожиты все шестьдесят месяцев.'));
@@ -6491,9 +6695,10 @@
         who.appendChild(ava);
         var wt = el('span', 'lw-txt');
         wt.appendChild(el('span', 'lw-name', (r.name || 'Аноним') + (mine ? ' · вы' : '')));
+        var rsc = r.scenarioId && scenarioById(r.scenarioId);
         wt.appendChild(el('span', 'lw-sub', G.leadersTab === 'cup'
           ? ('оценка ' + (r.grade || '—'))
-          : (r.title || 'сценарий')));
+          : (r.title || (rsc && rsc.title) || 'сценарий')));
         who.appendChild(wt);
         row.appendChild(who);
 
@@ -6516,8 +6721,29 @@
       lab.appendChild(lpTx);
       var sw = el('input', 'ios-switch');
       sw.type = 'checkbox';
-      sw.checked = window.FylPrivacy.get();
       sw.setAttribute('aria-label', 'Скрыть имя и аватарку в таблице лидеров');
+      /* Пока сервер не ответил, состояние неизвестно: переключатель
+         ждёт, а не показывает «выключено», которое может быть неправдой. */
+      var known = window.FylPrivacy.get();
+      if (known === null) {
+        sw.disabled = true;
+        priv.classList.add('loading');
+        lpTx.appendChild(el('span', 'lp-wait', 'Проверяем настройку…'));
+        window.FylPrivacy.ready().then(function () {
+          var v = window.FylPrivacy.get();
+          priv.classList.remove('loading');
+          var w8 = lpTx.querySelector('.lp-wait');
+          if (w8) w8.remove();
+          if (v === null) {
+            lpTx.appendChild(el('span', 'lp-wait', 'Нет связи с сервером — настройку изменить пока нельзя'));
+            return;
+          }
+          sw.checked = v;
+          sw.disabled = false;
+        });
+      } else {
+        sw.checked = known;
+      }
       sw.onchange = function () {
         var want = sw.checked;
         sw.disabled = true;
@@ -6561,16 +6787,12 @@
       line.appendChild(save);
       nameBox.appendChild(line);
       nameBox.appendChild(el('div', 'ln-hint',
-        'Пока таблица живёт в этом браузере. Когда игра подключится к общей базе и профилю MAX, имя и место возьмутся оттуда.'));
+        'Вне MAX таблица хранится только в этом браузере. Откройте игру в MAX — тогда имя и аватарка возьмутся из профиля, а результаты попадут в общую таблицу.'));
       wrap.appendChild(nameBox);
     }
 
-    var back = el('button', 'ghost-btn');
-    back.appendChild(icon('back'));
-    back.appendChild(el('span', null, 'Назад'));
-    back.onclick = function () { MaxBridge.haptic('light'); renderMenu(); };
     var acts = el('div', 'actions');
-    acts.appendChild(back);
+    acts.appendChild(backBtn());
     var cup = cupScenario();
     if (cup) {
       var cupLocked = levelLocked(cup.level);
@@ -6585,7 +6807,7 @@
 
     w.appendChild(wrap);
     addTabbar(w, 'leaders');
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
   }
 
@@ -6593,6 +6815,7 @@
 
   function renderGameOver() {
     G.screen = 'gameover';
+    Current.clear();
     MaxBridge.backButton(true, renderMenu);
     var st = G.run.state;
 
@@ -6660,7 +6883,7 @@
     wrap.appendChild(actions);
 
     w.appendChild(wrap);
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
   }
 
@@ -6768,7 +6991,8 @@
     }
     // Возврат ведёт туда, откуда пришли: из истории — в историю, из
     // партии — в меню.
-    var home = replay ? function () { renderHistory(); } : renderMenu;
+    var fromGame = !replay || replay === G.reportFresh;
+    var home = fromGame ? renderMenu : function () { renderHistory(); };
     MaxBridge.backButton(true, home);
     var reopen = function () { renderReport(replay); };
     G.replay = replay || null;
@@ -6789,10 +7013,11 @@
       entry = Leaders.list({}).filter(function (r) { return r.id === replay.entryId; })[0]
         || { id: replay.entryId, name: replay.name || who.name || 'Аноним' };
     } else {
+      Current.clear();
       var stamp = Date.now();
       var entryId = 'r' + stamp + '-' + Math.floor(Math.random() * 1e6).toString(36);
 
-      Store.addRun({
+      G.reportFresh = {
         scenarioId: G.scenario.id,
         title: G.scenario.title,
         netWorth: Math.round(nw),
@@ -6808,7 +7033,8 @@
         seed: G.seed,
         choices: G.choices.slice(),
         entryId: entryId
-      });
+      };
+      Store.addRun(G.reportFresh);
 
       /* Партия дошла до конца — значит, ей есть место в таблице.
          Запись уходит сразу, чтобы результат не потерялся, а подписать
@@ -7256,7 +7482,7 @@
     wrap.appendChild(actions);
 
     w.appendChild(wrap);
-    root.appendChild(w);
+    mountScreen(w);
     resetScroll();
   }
 
@@ -7381,12 +7607,6 @@
    *  Заодно честная проверка связи: строка состояния прямо говорит, взяты
    *  данные с сервера или только из памяти этого устройства.
    */
-  function pfTile(value, label, tone) {
-    var c = el('div', 'pf-tile' + (tone ? ' ' + tone : ''));
-    c.appendChild(el('div', 'pf-val', value));
-    c.appendChild(el('div', 'pf-lab', label));
-    return c;
-  }
 
   function localProfile() {
     var runs = Store.data.runs || [];
@@ -7797,152 +8017,486 @@
     };
   }
 
-  function showProfile() {
+  /*
+   *  ЭКРАН: ПРОФИЛЬ
+   *
+   *  Раньше профиль был всплывающим окном поверх меню: четыре цифры,
+   *  список и кнопка «Понятно». Теперь это раздел нижней панели, как
+   *  «Рейтинг» и «Награды»: кто вы, как продвигаетесь по уровням, что
+   *  открыли, последние партии, приглашения и все настройки игрока.
+   *
+   *  Данные устройства показываются сразу, серверные — подменяют их,
+   *  когда приходят. Строка связи честно говорит, откуда цифры.
+   */
+  function profileAvatar(name, photo) {
+    var ava = el('div', 'pr-ava');
+    var letter = String(name || 'И').trim().charAt(0).toUpperCase() || 'И';
+    if (photo && /^https:\/\//.test(photo)) {
+      var im = el('img');
+      im.alt = '';
+      im.src = photo;
+      im.setAttribute('referrerpolicy', 'no-referrer');
+      im.onerror = function () { im.remove(); ava.textContent = letter; };
+      ava.appendChild(im);
+    } else {
+      ava.textContent = letter;
+    }
+    return ava;
+  }
+
+  function prGroup(title) {
+    var g = el('section', 'pr-group');
+    if (title) g.appendChild(el('div', 'pr-gtitle', title));
+    var list = el('div', 'pr-list');
+    g.appendChild(list);
+    g.list = list;
+    return g;
+  }
+
+  function prRow(ic, label, value, onClick, tone) {
+    var row = el(onClick ? 'button' : 'div', 'pr-row' + (tone ? ' ' + tone : ''));
+    var i = el('span', 'pr-ric');
+    i.appendChild(icon(ic));
+    row.appendChild(i);
+    row.appendChild(el('span', 'pr-rlab', label));
+    if (value != null) row.appendChild(el('span', 'pr-rval', value));
+    if (onClick) {
+      row.appendChild(icon('arrow', 'pr-chev'));
+      row.onclick = function (e) { MaxBridge.haptic('light'); onClick(e); };
+    }
+    return row;
+  }
+
+  function renderProfile() {
+    G.screen = 'profile';
+    MaxBridge.backButton(true, renderMenu);
+    root.innerHTML = '';
+    var w = el('div', 'screen profile-screen');
+    w.appendChild(buildAppbar());
+    var wrap = el('div', 'menu-wrap');
+
     var who = Leaders.me();
+    var mu = MaxBridge.user || {};
     var local = localProfile();
+    var online = !!(window.FylProfile && window.FylProfile.load);
 
-    var wrap = el('div', 'modal-wrap');
-    var m = el('div', 'modal profile-modal');
-
-    var k = el('div', 'modal-kicker');
-    k.appendChild(icon('user'));
-    k.appendChild(el('span', null, 'профиль'));
-    m.appendChild(k);
-
-    m.appendChild(el('h3', 'modal-title', who.name || 'Игрок'));
-
-    var status = el('div', 'pf-status');
-    var dot = el('i', 'pf-dot');
-    status.appendChild(dot);
-    var statusText = el('span', 'pf-status-txt', 'Данные с этого устройства');
+    /* --- Карточка игрока --- */
+    var card = el('section', 'pr-card');
+    card.appendChild(profileAvatar(who.name, mu.photo_url));
+    var idBox = el('div', 'pr-id');
+    var nameNode = el('h2', 'pr-name', who.name || 'Игрок');
+    idBox.appendChild(nameNode);
+    var status = el('div', 'pr-status' + (online ? ' wait' : ' local'));
+    status.appendChild(el('i', 'pr-dot'));
+    var statusText = el('span', null, online ? 'Проверяем связь с сервером…' : 'Игра открыта вне MAX: данные только на этом устройстве');
     status.appendChild(statusText);
-    m.appendChild(status);
+    idBox.appendChild(status);
+    card.appendChild(idBox);
 
-    var grid = el('div', 'pf-grid');
-    var tBest = pfTile(local.best ? String(local.best) : '—', 'лучший балл', local.best ? 'good' : '');
-    var tRank = pfTile('—', 'место в таблице');
-    var tRuns = pfTile(String(local.runs), plural(local.runs, 'партия', 'партии', 'партий'));
-    var tKnow = pfTile(local.concepts + '/' + local.conceptsTotal, 'карточек знаний');
-    [tBest, tRank, tRuns, tKnow].forEach(function (t) { grid.appendChild(t); });
-    m.appendChild(grid);
-
-    if (local.forecast != null) {
-      var acc = el('div', 'pf-line');
-      acc.appendChild(el('span', 'pf-line-lab', 'Точность прогнозов'));
-      acc.appendChild(el('span', 'pf-line-val',
-        'ошибка ' + Math.round(local.forecast * 100) + '%'));
-      m.appendChild(acc);
+    var tiles = el('div', 'pr-tiles');
+    function tile(val, lab) {
+      var t = el('div', 'pr-tile');
+      var v = el('b', null, val);
+      var l = el('span', null, lab);
+      t.appendChild(v);
+      t.appendChild(l);
+      tiles.appendChild(t);
+      return { v: v, l: l };
     }
+    var tBest = tile(local.best ? String(local.best) : '—', 'лучший балл');
+    var tRank = tile('—', 'место в таблице');
+    var tRuns = tile(String(local.runs), plural(local.runs, 'партия', 'партии', 'партий'));
+    var tKnow = tile(local.concepts + '/' + local.conceptsTotal, 'карточек');
+    card.appendChild(tiles);
+    wrap.appendChild(card);
 
-    var ref = buildReferralBox();
-    m.appendChild(ref.node);
-
-    var listBox = el('div', 'pf-list-box');
-    listBox.appendChild(el('div', 'section-label', 'Лучшее по сценариям'));
-    var list = el('div', 'pf-list');
-    listBox.appendChild(list);
-    m.appendChild(listBox);
-
-    function fillList(rows) {
-      list.innerHTML = '';
-      if (!rows.length) {
-        list.appendChild(el('div', 'pf-empty', 'Пока ни одной законченной партии.'));
-        return;
-      }
-      rows.slice(0, 8).forEach(function (r) {
-        var row = el('div', 'pf-row');
-        row.appendChild(el('span', 'pf-row-name', r.title || r.scenarioId));
-        var right = el('span', 'pf-row-right');
-        if (r.grade) right.appendChild(el('span', 'pf-grade', r.grade));
-        right.appendChild(el('span', 'pf-row-score', String(r.score)));
-        row.appendChild(right);
-        list.appendChild(row);
-      });
-    }
-
-    // Локальные данные показываем сразу — экран не должен ждать сеть.
-    var localRows = {};
-    (Store.data.runs || []).forEach(function (r) {
-      var cur = localRows[r.scenarioId];
-      if (!cur || (r.score || 0) > cur.score) {
-        localRows[r.scenarioId] = { scenarioId: r.scenarioId, title: r.title, score: r.score || 0, grade: r.grade };
-      }
+    /* --- Путь по уровням --- */
+    var path = prGroup('Путь по уровням');
+    var passed = Math.min(UNLOCK_RUNS, passedRuns());
+    C.levels.forEach(function (lv) {
+      var runs = Store.data.runs.filter(function (r) { return (r.level || 1) === lv.id; });
+      var best = runs.reduce(function (a, r) { return Math.max(a, r.score || 0); }, 0);
+      var goals = runs.filter(function (r) { return r.goal; }).length;
+      var locked = levelLocked(lv.id);
+      var row = el('div', 'pr-level' + (locked ? ' locked' : '') + (runs.length ? ' played' : ''));
+      var dot = el('span', 'pr-lv-dot');
+      dot.appendChild(icon(locked ? 'lock' : runs.length ? 'check' : 'flag'));
+      row.appendChild(dot);
+      var tx = el('div', 'pr-lv-tx');
+      tx.appendChild(el('b', null, lv.title));
+      tx.appendChild(el('span', null, locked
+        ? 'Откроется после ' + UNLOCK_RUNS + ' проверочных партий · сейчас ' + passed + ' из ' + UNLOCK_RUNS
+        : runs.length
+          ? runs.length + ' ' + plural(runs.length, 'партия', 'партии', 'партий') + ' · целей выполнено: ' + goals
+          : 'Ещё не играли'));
+      row.appendChild(tx);
+      row.appendChild(el('span', 'pr-lv-best', best ? String(best) : '—'));
+      path.list.appendChild(row);
     });
-    var localList = Object.keys(localRows).map(function (id) { return localRows[id]; })
-      .sort(function (a, b) { return b.score - a.score; });
-    fillList(localList);
+    wrap.appendChild(path);
 
-    var close = el('button', 'primary-btn');
-    close.appendChild(el('span', null, 'Понятно'));
-    function shutProfile() {
-      wrap.classList.remove('in');
-      lockScroll(false);
-      setTimeout(function () { wrap.remove(); }, 220);
-      document.removeEventListener('keydown', onKey);
+    /* --- Награды --- */
+    var all = Achievements.all();
+    var got = Achievements.unlocked();
+    var ach = prGroup(null);
+    var achHead = el('button', 'pr-ach');
+    var achTx = el('div', 'pr-ach-tx');
+    achTx.appendChild(el('b', null, 'Награды'));
+    achTx.appendChild(el('span', null, got.length + ' из ' + all.length + ' открыто'));
+    achHead.appendChild(achTx);
+    var badges = el('div', 'pr-badges');
+    var recent = all.filter(function (a) { return got.indexOf(a.id) !== -1; }).slice(-4);
+    if (!recent.length) badges.appendChild(el('span', 'pr-badge empty', '—'));
+    recent.forEach(function (a) {
+      var b = el('span', 'pr-badge' + (a.hard ? ' hard' : a.secret ? ' secret' : ''));
+      b.title = a.title;
+      b.appendChild(icon('medal'));
+      badges.appendChild(b);
+    });
+    achHead.appendChild(badges);
+    achHead.appendChild(icon('arrow', 'pr-chev'));
+    achHead.onclick = function () { MaxBridge.haptic('light'); renderAchievements(); };
+    ach.list.appendChild(achHead);
+    var track = el('div', 'pr-ach-track');
+    var fillA = el('i');
+    fillA.style.width = (all.length ? 100 * got.length / all.length : 0).toFixed(1) + '%';
+    track.appendChild(fillA);
+    ach.list.appendChild(track);
+    wrap.appendChild(ach);
+
+    /* --- Последние партии --- */
+    var hist = prGroup('Последние партии');
+    var runsList = Store.recentRuns().slice(0, 3);
+    if (!runsList.length) {
+      hist.list.appendChild(el('div', 'pr-empty', 'Здесь появятся партии, доигранные до конца.'));
     }
-    function onKey(e) { if (e.key === 'Escape') shutProfile(); }
-    close.onclick = shutProfile;
-    m.appendChild(close);
+    runsList.forEach(function (r) {
+      var sc = scenarioById(r.scenarioId);
+      var full = !!(r.choices && r.seed != null && sc);
+      var row = el(full ? 'button' : 'div', 'pr-run' + (r.goal ? ' done' : ''));
+      row.appendChild(el('span', 'pr-grade', r.grade || '—'));
+      var tx = el('div', 'pr-run-tx');
+      tx.appendChild(el('b', null, r.title || (sc && sc.title) || 'Партия'));
+      tx.appendChild(el('span', null, fmtDate(r.at) + ' · балл ' + (r.score || 0) + ' · ' + fmtShort(r.netWorth)));
+      row.appendChild(tx);
+      if (full) {
+        row.appendChild(icon('arrow', 'pr-chev'));
+        row.onclick = function () { MaxBridge.haptic('light'); leaveTo(function () { renderReport(r); }, renderProfile); };
+      }
+      hist.list.appendChild(row);
+    });
+    if (Store.data.runs.length) {
+      hist.list.appendChild(prRow('clock', 'Вся история', String(Store.data.runs.length), function () { renderHistory(); }));
+    }
+    wrap.appendChild(hist);
 
-    wrap.appendChild(m);
-    wrap.onclick = function (e) { if (e.target === wrap) shutProfile(); };
+    /* --- Пригласить друга --- */
+    var ref = buildReferralBox();
+    wrap.appendChild(ref.node);
+
+    /* --- Настройки --- */
+    var set = prGroup('Настройки');
+    if (who.external && window.FylPrivacy) {
+      var row = el('label', 'pr-row pr-switch');
+      var i1 = el('span', 'pr-ric');
+      i1.appendChild(icon('user'));
+      row.appendChild(i1);
+      var lt = el('span', 'pr-rlab');
+      lt.appendChild(el('span', null, 'Анонимно в рейтинге'));
+      var hint = el('small', null, 'Скрыть имя и аватарку');
+      lt.appendChild(hint);
+      row.appendChild(lt);
+      var sw = el('input', 'ios-switch');
+      sw.type = 'checkbox';
+      sw.setAttribute('aria-label', 'Скрыть имя и аватарку в таблице лидеров');
+      var known = window.FylPrivacy.get();
+      sw.disabled = known === null;
+      sw.checked = !!known;
+      if (known === null) {
+        hint.textContent = 'Проверяем настройку…';
+        window.FylPrivacy.ready().then(function () {
+          var v = window.FylPrivacy.get();
+          if (v === null) { hint.textContent = 'Нет связи с сервером'; return; }
+          hint.textContent = 'Скрыть имя и аватарку';
+          sw.checked = v;
+          sw.disabled = false;
+        });
+      }
+      sw.onchange = function () {
+        var want = sw.checked;
+        sw.disabled = true;
+        MaxBridge.haptic('light');
+        window.FylPrivacy.set(want).then(function () { sw.disabled = false; }, function () {
+          sw.checked = !want;
+          sw.disabled = false;
+          Fail.report('«Анонимно»', new Error('настройка не сохранилась, проверьте интернет и попробуйте ещё раз'));
+        });
+      };
+      row.appendChild(sw);
+      set.list.appendChild(row);
+    }
+    var themeRow = prRow('spark', 'Оформление', Look.title(), function () {
+      showLookSheet(function () {
+        var v = themeRow.querySelector('.pr-rval');
+        if (v) v.textContent = Look.title();
+      });
+    });
+    // Пока секретную тему не открывали — маленький намёк, что она есть
+    if (!feature(function () { return localStorage.getItem('five-years.term-seen'); }, null)) {
+      themeRow.querySelector('.pr-rlab').appendChild(el('small', 'pr-hint', 'Есть секретная тема'));
+    }
+    set.list.appendChild(themeRow);
+    set.list.appendChild(prRow('help', 'Справка и карточки знаний', null, function () { renderLibrary(); }));
+    set.list.appendChild(prRow('gear', 'О приложении и данные', null, function () { leaveTo(renderAbout, renderProfile); }));
+    set.list.appendChild(prRow('trash', 'Удалить прогресс', null, showDeleteSheet, 'danger'));
+    wrap.appendChild(set);
+
+    w.appendChild(wrap);
+    addTabbar(w, 'profile');
+    mountScreen(w);
+    resetScroll();
+
+    /* --- Серверная часть --- */
+    if (!online) { ref.outside(); return; }
+    window.FylProfile.load().then(function (data) {
+      if (!data || !data.ok) throw new Error(data && data.error ? data.error : 'нет ответа');
+      if (G.screen !== 'profile') return;
+      var st = data.stats || {};
+      status.className = 'pr-status online';
+      statusText.textContent = 'Синхронизировано с сервером';
+      if (data.referral) ref.update(data.referral);
+      if (data.player && data.player.name) nameNode.textContent = data.player.name;
+      if (st.best != null) tBest.v.textContent = String(Math.max(st.best, local.best || 0));
+      if (st.rank != null) {
+        tRank.v.textContent = String(st.rank);
+        tRank.l.textContent = st.players ? 'место из ' + st.players : 'место в таблице';
+      }
+      if (st.runs != null && st.runs > local.runs) {
+        tRuns.v.textContent = String(st.runs);
+        tRuns.l.textContent = plural(st.runs, 'партия', 'партии', 'партий');
+      }
+      if (st.concepts != null && st.concepts > local.concepts) tKnow.v.textContent = st.concepts + '/' + local.conceptsTotal;
+    }).catch(function (e) {
+      if (G.screen !== 'profile') return;
+      status.className = 'pr-status offline';
+      statusText.textContent = 'Нет связи с сервером: показаны данные этого устройства';
+      ref.offline();
+      if (window.console && console.warn) console.warn('профиль:', e);
+    });
+  }
+
+  /*
+   *  ОКНО ПОДТВЕРЖДЕНИЯ
+   *
+   *  Вместо системного confirm(): в MAX системные окна могут быть
+   *  заблокированы, и кнопка тогда молча ничего не делает. Это окно —
+   *  обычная разметка: шторка снизу на телефоне, карточка по центру на ПК.
+   */
+  function openSheet(cls) {
+    var wrap = el('div', 'modal-wrap cs-wrap' + (cls ? ' ' + cls : ''));
+    var card = el('div', 'cs-card');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    wrap.appendChild(card);
+    var closed = false;
+    function onKey(e) { if (e.key === 'Escape' && api.escapable) api.close(); }
+    var api = {
+      wrap: wrap, card: card, escapable: true,
+      close: function (after) {
+        if (closed) return;
+        closed = true;
+        wrap.classList.remove('in');
+        document.removeEventListener('keydown', onKey);
+        setTimeout(function () { wrap.remove(); lockScroll(false); if (after) after(); }, 260);
+      }
+    };
+    wrap.onclick = function (e) { if (e.target === wrap && api.escapable) api.close(api.onDismiss); };
     document.addEventListener('keydown', onKey);
     document.body.appendChild(wrap);
     lockScroll(true);
     requestAnimationFrame(function () { wrap.classList.add('in'); });
+    return api;
+  }
 
-    /* Серверная часть: если игра открыта в MAX и связь есть, цифры
-       заменяются на общие — вместе с местом в таблице. */
-    var P = window.FylProfile;
-    if (!P || !P.load) {
-      statusText.textContent = 'Игра открыта вне MAX: результаты только на этом устройстве';
-      status.classList.add('local');
-      ref.outside();
-      return;
+  /** Вопрос с двумя ответами. opts: icon, kicker, title, text, ok, cancel, danger, onOk, onCancel. */
+  function confirmSheet(opts) {
+    var sh = openSheet(opts.danger ? 'danger' : '');
+    var c = sh.card;
+    var ic = el('div', 'cs-icon');
+    ic.appendChild(icon(opts.icon || 'alert'));
+    c.appendChild(ic);
+    if (opts.kicker) c.appendChild(el('div', 'cs-kicker', opts.kicker));
+    c.appendChild(el('h3', 'cs-title', opts.title));
+    if (opts.text) c.appendChild(el('p', 'cs-text', opts.text));
+    var acts = el('div', 'cs-actions');
+    var ok = el('button', opts.danger ? 'danger-btn cs-ok' : 'primary-btn cs-ok');
+    ok.appendChild(el('span', null, opts.ok || 'Да'));
+    var no = el('button', 'ghost-btn cs-no');
+    no.appendChild(el('span', null, opts.cancel || 'Отмена'));
+    ok.onclick = function () { MaxBridge.haptic('medium'); sh.close(opts.onOk); };
+    no.onclick = function () { MaxBridge.haptic('light'); sh.close(opts.onCancel); };
+    sh.onDismiss = null;
+    acts.appendChild(ok);
+    acts.appendChild(no);
+    c.appendChild(acts);
+    setTimeout(function () { feature(function () { ok.focus({ preventScroll: true }); }); }, 60);
+    return sh;
+  }
+
+  /*
+   *  УДАЛЕНИЕ ПРОГРЕССА
+   *
+   *  Необратимое действие не должно случаться от одного нажатия, но и
+   *  не должно прятаться за вводом слова «УДАЛИТЬ». Кнопку надо
+   *  удерживать: полоса заполняется, телефон отщёлкивает тактильно, и
+   *  отпустить можно в любой момент. Когда полоса дошла до конца,
+   *  строки того, что удаляется, по очереди рассыпаются, корзина
+   *  закрывается, и только потом окно уходит.
+   */
+  var HOLD_MS = 1300;
+
+  function showDeleteSheet() {
+    var d = Store.data;
+    var online = !!(window.FylProfile && window.FylProfile.reset);
+    var sh = openSheet('danger del-sheet');
+    var c = sh.card;
+
+    var ic = el('div', 'cs-icon del-bin');
+    ic.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path class="bin-lid" d="M12 13h24M20 13V9.5h8V13"/>' +
+      '<path class="bin-body" d="M14.5 13l1.8 25a3 3 0 0 0 3 2.8h9.4a3 3 0 0 0 3-2.8l1.8-25"/>' +
+      '<path class="bin-lines" d="M21 19.5v14M27 19.5v14"/><path class="bin-check" d="M16 25.5l6 6 11-12"/></svg>';
+    c.appendChild(ic);
+    c.appendChild(el('div', 'cs-kicker', 'необратимо'));
+    var title = el('h3', 'cs-title', 'Удалить весь прогресс?');
+    c.appendChild(title);
+    var text = el('p', 'cs-text', online
+      ? 'Данные удалятся с этого устройства и с сервера игры: на другом телефоне они тоже не появятся. Вернуть их будет нельзя.'
+      : 'Данные удалятся из этого браузера. Вернуть их будет нельзя.');
+    c.appendChild(text);
+
+    var items = el('ul', 'del-list');
+    var bestCount = Object.keys(d.best || {}).length;
+    [
+      ['refresh', d.runs.length, plural(d.runs.length, 'партия в истории', 'партии в истории', 'партий в истории')],
+      ['medal', (d.achievements || []).length, plural((d.achievements || []).length, 'награда', 'награды', 'наград')],
+      ['book', d.concepts.length, plural(d.concepts.length, 'карточка знаний', 'карточки знаний', 'карточек знаний')],
+      ['flag', bestCount, online ? 'рекордов и мест в таблице лидеров' : plural(bestCount, 'рекорд', 'рекорда', 'рекордов')]
+    ].filter(function (row, i) { return row[1] > 0 || i === 0; }).forEach(function (row, i) {
+      var li = el('li', 'del-row');
+      li.style.setProperty('--i', i);
+      li.appendChild(icon(row[0]));
+      li.appendChild(el('b', null, String(row[1])));
+      li.appendChild(el('span', null, row[2]));
+      items.appendChild(li);
+    });
+    if (Current.load()) {
+      var li = el('li', 'del-row');
+      li.style.setProperty('--i', items.children.length);
+      li.appendChild(icon('clock'));
+      li.appendChild(el('b', null, '1'));
+      li.appendChild(el('span', null, 'незаконченная партия'));
+      items.appendChild(li);
+    }
+    c.appendChild(items);
+
+    var err = el('div', 'del-err');
+    c.appendChild(err);
+
+    var acts = el('div', 'cs-actions');
+    var hold = el('button', 'hold-btn');
+    hold.setAttribute('aria-label', 'Удерживайте, чтобы удалить прогресс');
+    var fill = el('i', 'hold-fill');
+    hold.appendChild(fill);
+    var holdTx = el('span', 'hold-tx');
+    holdTx.appendChild(icon('trash'));
+    var holdLab = el('span', null, 'Удерживайте, чтобы удалить');
+    holdTx.appendChild(holdLab);
+    hold.appendChild(holdTx);
+    var no = el('button', 'ghost-btn cs-no');
+    no.appendChild(el('span', null, 'Оставить всё как есть'));
+    no.onclick = function () { MaxBridge.haptic('light'); sh.close(); };
+    acts.appendChild(hold);
+    acts.appendChild(no);
+    c.appendChild(acts);
+
+    /* --- Удержание --- */
+    var t0 = 0, raf = 0, done = false, lastTick = 0, busy = false;
+    function frame() {
+      var p = Math.min(1, (Date.now() - t0) / HOLD_MS);
+      fill.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+      var tick = Math.floor(p * 8);
+      if (tick > lastTick) { lastTick = tick; MaxBridge.haptic(tick > 6 ? 'medium' : 'soft'); }
+      if (p >= 1) { raf = 0; commit(); return; }
+      raf = requestAnimationFrame(frame);
+    }
+    function start(e) {
+      if (done || busy) return;
+      if (e && e.preventDefault) e.preventDefault();
+      t0 = Date.now(); lastTick = 0;
+      hold.classList.add('holding');
+      hold.classList.remove('release');
+      holdLab.textContent = 'Держите…';
+      if (!raf) raf = requestAnimationFrame(frame);
+    }
+    function stop() {
+      if (done || busy || !t0) return;
+      t0 = 0;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      hold.classList.remove('holding');
+      hold.classList.add('release');
+      fill.style.transform = '';
+      holdLab.textContent = 'Удерживайте, чтобы удалить';
+    }
+    hold.addEventListener('pointerdown', start);
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { hold.addEventListener(ev, stop); });
+    hold.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    // Клавиатура: удерживать пробел или Enter
+    hold.addEventListener('keydown', function (e) { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) start(e); });
+    hold.addEventListener('keyup', function (e) { if (e.key === ' ' || e.key === 'Enter') stop(); });
+
+    function wipeLocal() {
+      Store.reset();
+      Leaders.clear();
+      Current.clear();
     }
 
-    status.classList.add('wait');
-    statusText.textContent = 'Проверяем связь с сервером…';
+    function commit() {
+      busy = true;
+      sh.escapable = false;
+      hold.classList.remove('holding');
+      hold.classList.add('busy');
+      holdLab.textContent = online ? 'Удаляем на сервере…' : 'Удаляем…';
+      MaxBridge.hapticNotify('warning');
+      var job = online ? window.FylProfile.reset() : Promise.resolve({ ok: true });
+      job.then(function (res) {
+        if (!res || !res.ok) throw new Error(res && res.error ? res.error : 'нет ответа');
+        wipeLocal();
+        finale();
+      }).catch(function () {
+        // Сервер не ответил — локально ничего не трогаем: иначе прогресс
+        // вернулся бы с сервера при следующем запуске, и удаление
+        // оказалось бы обманом.
+        busy = false; sh.escapable = true; t0 = 0;
+        hold.classList.remove('busy');
+        fill.style.transform = '';
+        holdLab.textContent = 'Удерживайте, чтобы удалить';
+        err.textContent = 'Нет связи с сервером — ничего не удалено. Проверьте интернет и попробуйте ещё раз.';
+        err.classList.add('on');
+        MaxBridge.hapticNotify('error');
+      });
+    }
 
-    P.load().then(function (data) {
-      if (!data || !data.ok) throw new Error(data && data.error ? data.error : 'нет ответа');
-      var st = data.stats || {};
-      status.classList.remove('wait');
-      status.classList.add('online');
-      statusText.textContent = 'Профиль синхронизирован с сервером';
-      if (data.referral) ref.update(data.referral);
-      if (data.player && data.player.name) {
-        var titleNode = m.querySelector('.modal-title');
-        if (titleNode) titleNode.textContent = data.player.name;
-      }
-      if (st.best != null) {
-        tBest.querySelector('.pf-val').textContent = String(st.best);
-        tBest.classList.add('good');
-      }
-      if (st.rank != null) {
-        tRank.querySelector('.pf-val').textContent = String(st.rank);
-        tRank.querySelector('.pf-lab').textContent =
-          st.players ? 'место из ' + st.players : 'место в таблице';
-      }
-      if (st.runs != null) {
-        tRuns.querySelector('.pf-val').textContent = String(st.runs);
-        tRuns.querySelector('.pf-lab').textContent = plural(st.runs, 'партия', 'партии', 'партий');
-      }
-      if (st.concepts != null) {
-        tKnow.querySelector('.pf-val').textContent = st.concepts + '/' + local.conceptsTotal;
-      }
-      var rows = (data.best || []).map(function (b) {
-        var sc = C.scenarios.filter(function (x) { return x.id === b.scenario_id; })[0];
-        return { scenarioId: b.scenario_id, title: sc ? sc.title : b.scenario_id, score: b.score, grade: b.grade };
-      }).sort(function (a, b) { return b.score - a.score; });
-      if (rows.length) fillList(rows);
-    }).catch(function (e) {
-      status.classList.remove('wait');
-      status.classList.add('offline');
-      statusText.textContent = 'Сервер недоступен: показаны данные этого устройства';
-      ref.offline();
-      if (window.console && console.warn) console.warn('профиль:', e);
-    });
+    function finale() {
+      done = true;
+      c.classList.add('wiped');
+      title.textContent = 'Прогресс удалён';
+      text.textContent = 'Можно начинать с чистого листа.';
+      holdLab.textContent = 'Готово';
+      var hi = holdTx.querySelector('.ic');
+      if (hi) hi.replaceWith(icon('check'));
+      MaxBridge.hapticNotify('success');
+      setTimeout(function () { sh.close(function () { renderMenu(); }); }, reducedMotion() ? 600 : 1500);
+    }
   }
 
   /** Окно «уровень пока закрыт»: что сделать, чтобы открыть. */
@@ -8472,7 +9026,9 @@
         // Перерисовываем текущий экран под новую раскладку
         if (G.screen === 'menu') renderMenu();
         else if (G.screen === 'game') renderGame(true);
-        else if (G.screen === 'report') renderReport();
+        // Итоги только что законченной партии собираем из её записи: вызов
+        // без записи заново сохранил бы партию и отправил её в таблицу.
+        else if (G.screen === 'report') renderReport(G.replay || G.reportFresh);
       }
     }, 180);
   });
@@ -8938,8 +9494,21 @@
    * таблицы лидеров, чтобы сервер мог проверить партию и подставить общий
    * список результатов. Без max.js игра работает ровно как раньше.
    */
+  /* Сервер прислал историю или новую таблицу — экран, который сейчас
+     открыт и от них зависит, перерисовывается на месте, без прыжка. */
+  function refreshScreenData() {
+    if (G.rolling || document.querySelector('.modal-wrap')) return;
+    if (G.screen === 'menu') renderMenu(true);
+    else if (G.screen === 'history') renderHistory();
+    else if (G.screen === 'achievements') renderAchievements();
+    else if (G.screen === 'profile') renderProfile();
+    else if (G.screen === 'leaders') renderLeaders(G.leadersTab);
+  }
+
   window.GameBridge = {
     version: 1,
+    onSynced: refreshScreenData,
+    onBoard: function () { if (G.screen === 'leaders') refreshScreenData(); },
     state: G,
     Leaders: Leaders,
     Store: Store,
@@ -8951,4 +9520,5 @@
   };
 
   DotField.start();
+  if (Look.isTerm()) { Look.loadFonts(); GlyphField.start(); }
 })();

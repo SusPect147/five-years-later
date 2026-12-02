@@ -44,6 +44,16 @@
     return Math.round(base * k / 500) * 500;
   }
 
+  /**
+   * Прибавка к доходу, которая дойдёт на самом деле: сумма sum(s, base)
+   * после убывающей отдачи роста (Engine.incomeGain). Её и показываем
+   * в тексте, чтобы обещание совпадало с начислением.
+   */
+  function raise(s, base) {
+    var E = root.Engine, v = sum(s, base);
+    return E && E.incomeGain ? Math.round(E.incomeGain(s, v)) : v;
+  }
+
   /* ДЕНЬГИ: покупки, рассрочки, кредиты */
 
   ev('buy-phone', {
@@ -254,12 +264,12 @@
     choices: [
       { id: 'full', label: 'Курс + сильное тестовое', sub: '35 000 ₽, шанс 58%, −35 сил', concept: 'expected',
         apply: function (s, a) { a.spend(s, 35000, 'Курс и тестовое', 'fun'); a.energy(s, -35); a.gamble(s, 'course-full', [
-          { p: .58, label: 'Оффер принят: +33 000 ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 33000); a.mood(s, 12, 6); a.flag(s, 'career_win'); } },
+          { p: .58, label: 'Оффер принят: +{+=33000} ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 33000); a.mood(s, 12, 6); a.flag(s, 'career_win'); } },
           { p: .42, label: 'Оффера нет, но портфолио сильнее', effect: function (s, a) { a.mood(s, -5, 2); a.flag(s, 'portfolio'); } }
         ]); } },
       { id: 'light', label: 'Только тестовое самому', sub: '0 ₽, шанс 28%, −18 сил',
         apply: function (s, a) { a.energy(s, -18); a.gamble(s, 'course-light', [
-          { p: .28, label: 'Оффер: +25 000 ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 25000); a.mood(s, 10, 4); a.flag(s, 'career_win'); } },
+          { p: .28, label: 'Оффер: +{+=25000} ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 25000); a.mood(s, 10, 4); a.flag(s, 'career_win'); } },
           { p: .72, label: 'Отказ, но опыт интервью получен', effect: function (s, a) { a.mood(s, -2, 1); a.flag(s, 'portfolio'); } }
         ]); } },
       { id: 'skip', label: 'Не рисковать сейчас', sub: 'Сохранить деньги и силы',
@@ -272,14 +282,14 @@
     shortTitle: 'Разговор о зарплате', title: 'Попросить повышение',
     text: 'Вы тянете больше, чем год назад. Руководитель занят и не любит такие разговоры. Отказ ничего не стоит, кроме неловкости.',
     choices: [
-      { id: 'ask', label: 'Попросить прибавку', sub: 'Шанс 52% на +21 000 ₽/мес',
+      { id: 'ask', label: 'Попросить прибавку', sub: 'Шанс 52% на +{+=21000} ₽/мес',
         apply: function (s, a) { a.energy(s, -6); a.gamble(s, 'raise-ask', [
-          { p: .52, label: 'Прибавка согласована: +21 000 ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 21000); a.mood(s, 9, 4); } },
+          { p: .52, label: 'Прибавка согласована: +{+=21000} ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 21000); a.mood(s, 9, 4); } },
           { p: .48, label: 'Отказали, но обещали пересмотреть', effect: function (s, a) { a.mood(s, -4, -2); a.defer(s, 4, { income: 9000, label: 'Небольшая индексация' }); } }
         ]); } },
-      { id: 'prepare', label: 'Сначала собрать аргументы', sub: '−12 сил, шанс выше',
+      { id: 'prepare', label: 'Сначала собрать аргументы', sub: '−26 сил, шанс выше',
         apply: function (s, a) { a.energy(s, -26); a.mood(s, -2, -4); a.gamble(s, 'raise-prepared', [
-          { p: .68, label: 'Аргументы сработали: +26 000 ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 26000); a.mood(s, 11, 5); } },
+          { p: .68, label: 'Аргументы сработали: +{+=26000} ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, 26000); a.mood(s, 11, 5); } },
           { p: .30, label: 'Отказ, несмотря на подготовку', bad: true, effect: function (s, a) { a.mood(s, -7, -3); } }
         ]); } },
       { id: 'wait', label: 'Не поднимать тему', sub: 'Спокойнее, но доход тот же',
@@ -309,13 +319,16 @@
 
   ev('job-offer-weak', {
     kind: 'offer', tags: ['career', 'income', 'hard'], concept: 'optionality',
+    // Только тому, кто потерял большую часть дохода: «доход есть» в этом
+    // оффере — это прибавка к почти нулю, а не вторая зарплата сверху.
+    requires: function (s) { return s.income < s._baseIncome * 0.6; },
     shortTitle: 'Слабый оффер', title: 'Оффер, но не тот',
     text: 'Работа не по профилю и с меньшим доходом. Стабильно, но через год вернуться в профессию будет труднее.',
     choices: [
       { id: 'accept', label: 'Согласиться', sub: 'Доход есть, развитие стоит',
         apply: function (s, a) { a.incomeDelta(s, 62000); a.mood(s, 5, -16); a.energy(s, -8); a.flag(s, 'weak_job'); a.defer(s, 4, { quality: -8, label: 'Работа не по профилю выматывает', type: 'bad' }); } },
       { id: 'wait', label: 'Отказаться и искать своё', sub: 'Без дохода, но с перспективой',
-        apply: function (s, a) { a.energy(s, -10); a.mood(s, -6, 2); a.flag(s, 'held_out'); a.gamble(s, 'offer-hold', [{ p: .52, label: 'Нашлась работа по профилю: +104 000 ₽/мес', good: true, effect: function (s, a) { a.defer(s, 2, { income: 104000, label: 'Новая работа по профилю', calm: 12, quality: 8 }); } }, { p: .48, label: 'Поиск затянулся', bad: true, effect: function (s, a) { a.mood(s, -8, -5); } }]); } },
+        apply: function (s, a) { a.energy(s, -10); a.mood(s, -6, 2); a.flag(s, 'held_out'); a.gamble(s, 'offer-hold', [{ p: .52, label: 'Нашлась работа по профилю', good: true, effect: function (s, a) { a.defer(s, 2, { income: 104000, label: 'Новая работа по профилю', calm: 12, quality: 8 }); } }, { p: .48, label: 'Поиск затянулся', bad: true, effect: function (s, a) { a.mood(s, -8, -5); } }]); } },
       { id: 'part', label: 'Просить частичную занятость', sub: 'Может не согласиться', concept: 'negotiation',
         apply: function (s, a) { a.gamble(s, 'offer-part', [
           { p: .5, label: 'Согласовали частичную занятость', good: true, effect: function (s, a) { a.incomeDelta(s, 46000); a.mood(s, 5, -1); } },
@@ -327,9 +340,9 @@
   ev('promotion-load', {
     kind: 'opportunity', tags: ['career', 'energy', 'mid', 'hard'], concept: 'energy',
     shortTitle: 'Повышение', title: 'Повышение с нагрузкой',
-    text: 'Предлагают руководить направлением: +42 000 ₽ в месяц, но рабочий день станет длиннее и ответственности больше.',
+    text: 'Предлагают руководить направлением: +{+=42000} ₽ в месяц, но рабочий день станет длиннее и ответственности больше.',
     choices: [
-      { id: 'yes', label: 'Согласиться', sub: '+42 000 ₽/мес, −30 сил',
+      { id: 'yes', label: 'Согласиться', sub: '+{+=42000} ₽/мес, −30 сил',
         apply: function (s, a) { a.incomeDelta(s, 42000); a.energy(s, -30); a.mood(s, 2, -9); a.defer(s, 3, { energy: -14, quality: -5, label: 'Нагрузка накапливается', type: 'bad' }); a.defer(s, 6, { energy: -10, label: 'Устали от ответственности', type: 'bad' }); } },
       { id: 'later', label: 'Попросить отсрочку', sub: 'Через полгода, если будут силы', concept: 'negotiation',
         apply: function (s, a) { a.defer(s, 5, { income: 24000, label: 'Повышение вступило в силу', calm: 5 }); a.mood(s, 2, 1); } },
@@ -391,6 +404,7 @@
 
   ev('rent-hike', {
     kind: 'shock', tags: ['housing', 'shock', 'mid', 'hard'], concept: 'optionality',
+    fit: { home: ['rent', 'room'] },
     shortTitle: 'Аренда выросла', title: 'Хозяин повышает плату',
     text: 'Аренда вырастет на 12 000 ₽ в месяц. Можно согласиться, торговаться или искать другое жильё.',
     choices: [
@@ -1313,6 +1327,7 @@
 
   ev('daily-pet-vet', {
     kind: 'shock', tags: ['health', 'family', 'easy', 'mid', 'hard'],
+    fit: { pet: true },
     shortTitle: 'Ветеринар', title: 'Питомец заболел',
     text: function (s) {
       return 'Кот второй день не ест. Приём с анализами — ' + money(sum(s, 6500)) +
@@ -1391,6 +1406,7 @@
 
   ev('daily-rent-raise', {
     kind: 'shock', tags: ['housing', 'mid', 'hard'],
+    fit: { home: ['rent', 'room'] },
     shortTitle: 'Аренда дороже', title: 'Хозяин поднимает плату',
     text: function (s) {
       return 'С нового месяца аренда вырастет на ' + money(sum(s, 4500)) + ' в месяц. ' +
@@ -1643,7 +1659,7 @@
     shortTitle: 'Техника для работы', title: 'Нужен свой ноутбук для подработки',
     text: function (s) {
       return 'Заказы есть, но на домашнем компьютере работать невозможно. Ноутбук — ' +
-        money(sum(s, 70000)) + '. Заказы принесут примерно ' + money(sum(s, 14000)) + ' в месяц.';
+        money(sum(s, 70000)) + '. Заказы принесут примерно ' + money(raise(s, 14000)) + ' в месяц.';
     },
     choices: [
       { id: 'buy', label: 'Купить', sub: 'Расход, который повышает доход',
@@ -1851,7 +1867,7 @@
     kind: 'offer', tags: ['career', 'income', 'mid', 'hard'],
     shortTitle: 'Оффер', title: 'Предложение с испытательным сроком',
     text: function (s) {
-      return 'Зарплата выше на ' + money(sum(s, 22000)) + ', но три месяца испытательного срока ' +
+      return 'Зарплата выше на ' + money(raise(s, 22000)) + ', но три месяца испытательного срока ' +
         'и незнакомая команда. На текущем месте спокойно и предсказуемо.';
     },
     choices: [
@@ -1927,7 +1943,8 @@
       { id: 'numbers', label: 'Попросить показать отчётность', sub: 'Неудобный разговор, зато по цифрам',
         concept: 'negotiation',
         apply: function (s, a) {
-          a.energy(s, -4); a.trust(s, -2);
+          // Проверка по цифрам бережёт нервы, но друг воспринимает её как недоверие.
+          a.energy(s, -5); a.trust(s, -7);
           a.note(s, 'Вы увидели реальные обороты кофейни', 0, 'info');
           a.gamble(s, 'business-result', [
             { p: .30, label: 'Дело пошло, доля приносит доход', good: true,
@@ -1944,6 +1961,7 @@
         apply: function (s, a) {
           var big = !!s.flags.business_share;
           var stake = big ? sum(s, 120000) : sum(s, 35000);
+          a.trust(s, 4);
           a.gamble(s, 'business-result', [
             { p: .30, label: 'Дело пошло, доля приносит доход', good: true,
               effect: function (s, a) { a.incomeDelta(s, Math.round(stake * 0.10)); a.mood(s, 10, 6); a.trust(s, 5); } },
@@ -1971,13 +1989,13 @@
         apply: function (s, a) {
           a.spend(s, sum(s, 60000), 'Дополнительное вложение в дело', 'invested');
           a.gamble(s, 'business-more', [
-            { p: .34, label: 'Второе вложение спасло дело', good: true, effect: function (s, a) { a.incomeDelta(s, sum(s, 12000)); a.mood(s, 9, 4); } },
-            { p: .66, label: 'Дело всё равно закрылось', bad: true, effect: function (s, a) { a.mood(s, -15, -8); a.trust(s, -5); } }
+            { p: .25, label: 'Второе вложение спасло дело', good: true, effect: function (s, a) { a.incomeDelta(s, sum(s, 7000), true); a.mood(s, 8, 4); } },
+            { p: .75, label: 'Дело всё равно закрылось', bad: true, effect: function (s, a) { a.mood(s, -16, -8); a.trust(s, -5); } }
           ]);
         } },
       { id: 'stop', label: 'Остановиться', sub: 'Потраченного уже не вернуть',
         concept: 'sunk',
-        apply: function (s, a) { a.mood(s, -5, -2); a.trust(s, -4); a.flag(s, 'cut_losses'); } }
+        apply: function (s, a) { a.mood(s, -4, -2); a.trust(s, -3); a.flag(s, 'cut_losses'); } }
     ]
   });
 
@@ -2044,7 +2062,7 @@
   });
 
   ev('arc-fraud-refund', {
-    kind: 'offer', tags: ['scam'],
+    kind: 'offer', tags: ['scam'], lesson: true,
     requires: function (s) { return !!s.flags.fraud_claim; },
     shortTitle: 'Ответ банка', title: 'Банк рассмотрел заявление',
     text: 'Прошло два месяца с подачи заявления о мошенническом списании.',
@@ -2073,6 +2091,7 @@
 
   ev('daily-used-car', {
     kind: 'temptation', tags: ['bigbuy', 'credit', 'mid', 'hard'], concept: 'depreciation',
+    fit: { car: false },
     shortTitle: 'Машина с рук', title: 'Машина по хорошей цене',
     text: function (s) {
       return 'Продают за ' + money(sum(s, 520000)) + ' — на ' + money(sum(s, 90000)) +
@@ -2098,7 +2117,7 @@
 
   ev('arc-car', {
     kind: 'shock', tags: ['bigbuy'],
-    requires: function (s) { return !!s.flags.has_car; },
+    requires: function (s) { return !!(s.flags.has_car || (s.life && s.life.car)); },
     shortTitle: 'Машина через полгода', title: 'Машина застучала',
     text: 'Полгода прошло. Утром при запуске появился звук, которого раньше не было.',
     choices: [
@@ -2112,8 +2131,8 @@
               effect: function (s, a) { a.spend(s, sum(s, 130000), 'Ремонт двигателя', 'shocks'); a.mood(s, -12, -5); } }
           ]);
         } },
-      { id: 'sell', label: 'Продать пока едет', sub: 'Выйти из истории',
-        apply: function (s, a) { a.earn(s, sum(s, 430000), 'Продажа машины'); a.mandatoryDelta(s, -sum(s, 11000)); a.flag(s, 'has_car', false); a.mood(s, 3, -8); } }
+      { id: 'sell', label: 'Продать пока едет', sub: 'Со стуком в моторе — заметно дешевле',
+        apply: function (s, a) { a.earn(s, sum(s, 300000), 'Срочная продажа машины'); a.mandatoryDelta(s, -sum(s, 11000)); a.flag(s, 'has_car', false); a.mood(s, 2, -10); a.energy(s, -4); } }
     ]
   });
 
@@ -2182,7 +2201,7 @@
   });
 
   ev('daily-portfolio-drop', {
-    kind: 'shock', tags: ['invest', 'risk', 'easy', 'mid', 'hard'], concept: 'risk',
+    kind: 'shock', tags: ['invest', 'risk', 'easy', 'mid', 'hard'], concept: 'risk', lesson: true,
     requires: function (s) { return !!(s.portfolio && s.portfolio.length); },
     shortTitle: 'Портфель просел', title: 'Приложение брокера прислало уведомление',
     text: function (s, E) {
@@ -2549,7 +2568,7 @@
     choices: [
       { id: 'big', label: 'Вложить {90000} ₽', sub: 'Шанс 42% на хороший оборот', concept: 'expected',
         apply: function (s, a) { a.spend(s, sum(s, 90000), 'Закупка товара', 'invested'); a.energy(s, -14); a.gamble(s, 'mp-big', [
-          { p: .42, label: 'Пошло: +{19000} ₽/мес на год', good: true, effect: function (s, a) { a.tempIncome(s, sum(s, 19000), 12, { label: 'Сезон закончился' }); a.mood(s, 9, 4); } },
+          { p: .42, label: 'Пошло: +{+19000} ₽/мес на год', good: true, effect: function (s, a) { a.tempIncome(s, sum(s, 19000), 12, { label: 'Сезон закончился' }); a.mood(s, 9, 4); } },
           { p: .38, label: 'Продалось в ноль', effect: function (s, a) { a.earn(s, sum(s, 78000), 'Возврат вложенного'); a.mood(s, -2, 0); } },
           { p: .20, label: 'Товар завис на складе', bad: true, effect: function (s, a) { a.earn(s, sum(s, 22000), 'Распродали остатки'); a.mood(s, -9, -4); } }
         ]); } },
@@ -2567,6 +2586,7 @@
 
   ev('family-child-school', {
     kind: 'social', tags: ['family', 'social', 'mid', 'hard'], concept: 'trust',
+    fit: { kids: true },
     shortTitle: 'Школа ребёнка', title: 'Сильная школа стоит денег',
     text: 'Перевод в школу получше: {18000} ₽ в месяц и дорога через полгорода. Ребёнок пока не понимает, о чём спор.',
     choices: [
@@ -2614,6 +2634,8 @@
 
   ev('shock-car-crash', {
     kind: 'shock', tags: ['shock', 'bigbuy', 'mid', 'hard'], concept: 'insurance',
+    // Авария — только у того, у кого машина есть: своя с начала или купленная по ходу.
+    requires: function (s) { return !!(s.flags.has_car || (s.life && s.life.car)); },
     shortTitle: 'Авария', title: 'Не ваша вина, но машина ваша',
     text: 'Виновник без страховки. Ремонт — {145000} ₽. Суд возможен, но это год и не факт.',
     choices: [
@@ -2863,7 +2885,7 @@
         apply: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.40)); a.mandatoryDelta(s, sum(s, 18000)); a.spend(s, sum(s, 90000), 'Переезд', 'shocks'); a.trust(s, -9); a.mood(s, 2, 2); a.energy(s, -10); } },
       { id: 'remote', label: 'Попроситься на удалёнку', sub: 'Шанс 40%', concept: 'negotiation',
         apply: function (s, a) { a.gamble(s, 'relocate-remote', [
-          { p: .40, label: 'Согласовали удалённо: +28% дохода', good: true, effect: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.28)); a.mood(s, 11, 6); } },
+          { p: .40, label: function (s, E) { return 'Согласовали удалённо: +' + money(E.incomeGain(s, Math.round(s.income * 0.28))) + ' в месяц'; }, good: true, effect: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.28)); a.mood(s, 11, 6); } },
           { p: .60, label: 'Только очно — отказались', effect: function (s, a) { a.mood(s, -4, -1); } }
         ]); } },
       { id: 'stay', label: 'Остаться', sub: 'Всё как есть',
@@ -2934,7 +2956,7 @@
         apply: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.04)); a.learn(s, 'inflation'); a.mood(s, 1, 0); } },
       { id: 'ask', label: 'Пойти к руководителю с цифрами', sub: 'Шанс 44% на реальную прибавку', concept: 'negotiation',
         apply: function (s, a) { a.energy(s, -6); a.gamble(s, 'indexation-ask', [
-          { p: .44, label: 'Пересмотрели: +13%', good: true, effect: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.13)); a.mood(s, 9, 3); } },
+          { p: .44, label: function (s, E) { return 'Пересмотрели: +' + money(E.incomeGain(s, Math.round(s.income * 0.13))) + ' в месяц'; }, good: true, effect: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.13)); a.mood(s, 9, 3); } },
           { p: .56, label: 'Оставили как есть', effect: function (s, a) { a.incomeDelta(s, Math.round(s.income * 0.04)); a.mood(s, -3, -1); } }
         ]); } },
       { id: 'look', label: 'Начать искать другое место', sub: '−10 сил, оффер через полгода',
@@ -3122,6 +3144,16 @@
     ]
   });
 
+  /* Арендная плата хранится в метке rent_in ровно в той сумме, что была
+     начислена: sum() зависит от текущего дохода, а он после сдачи квартиры
+     уже другой, и «снять ту же аренду» через sum() снимало бы больше. */
+  function rentSet(s, a, amount) {
+    var was = s.flags.rent_in || 0;
+    if (was) a.incomeDelta(s, -was, true);
+    if (amount > 0) a.incomeDelta(s, amount, true);
+    a.flag(s, 'rent_in', amount > 0 ? amount : 0);
+  }
+
   ev('cup-tenant', {
     kind: 'offer', cup: true, concept: 'cashflow',
     requires: function (s) { return s.flags.flat === 'own'; },
@@ -3129,9 +3161,9 @@
     text: 'Откликнулись двое. Семья с ребёнком готова платить {24000} ₽ и жить долго. Компания студентов даёт {32000} ₽, но их четверо и ремонт им не жалко.',
     choices: [
       { id: 'family', label: 'Пустить семью', sub: '+{24000} ₽ каждый месяц',
-        apply: function (s, a) { a.incomeDelta(s, sum(s, 24000)); a.flag(s, 'tenant', 'family'); a.mood(s, 5, 2); } },
+        apply: function (s, a) { rentSet(s, a, sum(s, 24000)); a.flag(s, 'tenant', 'family'); a.mood(s, 5, 2); } },
       { id: 'students', label: 'Пустить студентов', sub: '+{32000} ₽ и риск',
-        apply: function (s, a) { a.incomeDelta(s, sum(s, 32000)); a.flag(s, 'tenant', 'students'); a.mood(s, 2, 1); a.schedule(s, 7, 'cup-tenant-trouble'); } },
+        apply: function (s, a) { rentSet(s, a, sum(s, 32000)); a.flag(s, 'tenant', 'students'); a.mood(s, 2, 1); a.schedule(s, 7, 'cup-tenant-trouble'); } },
       { id: 'no', label: 'Не сдавать', sub: 'Пусть стоит пустая',
         apply: function (s, a) { a.flag(s, 'tenant', 'no'); a.mood(s, 3, 0); a.note(s, 'Квартира стоит пустой и всё равно требует платежей', 0, 'info'); } }
     ]
@@ -3144,13 +3176,13 @@
     text: 'Жильцы перестали платить и не выходят на связь. Договор есть, но выселять — время и нервы.',
     choices: [
       { id: 'court', label: 'Выселять через договор и суд', sub: 'Долго, но по правилам',
-        apply: function (s, a) { a.incomeDelta(s, -sum(s, 32000)); a.energy(s, -12); a.spend(s, sum(s, 12000), 'Юрист по выселению', 'life'); a.mood(s, -6, -2);
+        apply: function (s, a) { rentSet(s, a, 0); a.energy(s, -12); a.spend(s, sum(s, 12000), 'Юрист по выселению', 'life'); a.mood(s, -6, -2);
           a.defer(s, 3, { label: 'Квартира освобождена, нашли новых жильцов', calm: 6, type: 'good',
-            effect: function (s2, a2) { a2.incomeDelta(s2, sum(s2, 22000)); } }); } },
+            effect: function (s2, a2) { rentSet(s2, a2, sum(s2, 22000)); a2.flag(s2, 'tenant', 'family'); } }); } },
       { id: 'deal', label: 'Договориться на меньшую плату', sub: 'Пусть платят {18000} ₽, но платят',
-        apply: function (s, a) { a.incomeDelta(s, -sum(s, 14000)); a.mood(s, -2, 0); a.flag(s, 'tenant', 'family'); } },
+        apply: function (s, a) { rentSet(s, a, sum(s, 18000)); a.mood(s, -2, 0); a.flag(s, 'tenant', 'family'); } },
       { id: 'wait', label: 'Подождать ещё месяц', sub: 'Вдруг заплатят',
-        apply: function (s, a) { a.incomeDelta(s, -sum(s, 32000)); a.mood(s, -8, -3);
+        apply: function (s, a) { rentSet(s, a, 0); a.mood(s, -8, -3);
           a.defer(s, 2, { label: 'Жильцы съехали, оставив долг и разбитую дверь', calm: -8, type: 'bad',
             effect: function (s2, a2) { a2.spend(s2, sum(s2, 26000), 'Ремонт после жильцов', 'shocks'); a2.flag(s2, 'tenant', 'no'); } }); } }
     ]
@@ -3274,20 +3306,28 @@
           s.assets = s.assets.filter(function (x) { return x.id !== 'flat'; });
           a.earn(s, sum(s, 760000), 'Продажа квартиры');
           a.mandatoryDelta(s, -sum(s, 2600));
-          if (s.flags.tenant && s.flags.tenant !== 'no') a.incomeDelta(s, -sum(s, s.flags.tenant === 'students' ? 32000 : 24000));
+          rentSet(s, a, 0);
           a.flag(s, 'flat', 'sold'); a.flag(s, 'tenant', 'no'); a.mood(s, 6, -2);
         } },
       { id: 'parts', label: 'Продать в рассрочку по рынку', sub: '{950000} ₽ частями за год',
         apply: function (s, a) {
           s.assets = s.assets.filter(function (x) { return x.id !== 'flat'; });
           a.mandatoryDelta(s, -sum(s, 2600));
-          if (s.flags.tenant && s.flags.tenant !== 'no') a.incomeDelta(s, -sum(s, s.flags.tenant === 'students' ? 32000 : 24000));
+          rentSet(s, a, 0);
           a.flag(s, 'flat', 'sold'); a.flag(s, 'tenant', 'no');
-          a.tempIncome(s, sum(s, 62000), 12);
+          // Платежи покупателя — не зарплата: без убывающей отдачи, и
+          // прекращаются ровно на ту сумму, что приходила.
+          var part = sum(s, 62000);
+          a.incomeDelta(s, part, true);
+          a.flag(s, 'flat_parts', part);
+          var stopParts = function (s2, a2) {
+            if (s2.flags.flat_parts) { a2.incomeDelta(s2, -s2.flags.flat_parts, true); a2.flag(s2, 'flat_parts', 0); }
+          };
+          a.defer(s, 12, { effect: function (s2, a2) { if (s2.flags.flat_parts) a2.note(s2, 'Покупатель рассчитался полностью', 0, 'good'); stopParts(s2, a2); } });
           a.gamble(s, 'cup-sell-parts', [
             { p: .7, label: 'Покупатель платит вовремя', good: true, effect: function (s2, a2) { a2.mood(s2, 4, 0); } },
-            { p: .3, label: 'Покупатель пропал на полпути', bad: true,
-              effect: function (s2, a2) { a2.incomeDelta(s2, -sum(s2, 62000)); a2.mood(s2, -12, -4); a2.note(s2, 'Остаток придётся выбивать', 0, 'bad'); } }
+            { p: .3, label: 'Покупатель платит, но ненадёжен', bad: true,
+              effect: function (s2, a2) { a2.defer(s2, 6, { label: 'Покупатель пропал на полпути: остаток придётся выбивать', calm: -12, quality: -4, type: 'bad', effect: stopParts }); } }
           ], 'parts');
         } },
       { id: 'keep', label: 'Не продавать', sub: 'Пусть стоит и приносит аренду',
@@ -3425,7 +3465,7 @@
     shortTitle: 'Повышение', title: 'Предлагают повышение',
     text: function (s, E) { return 'Освободилась должность «' + nextJob(s, E) + '». Сейчас вы — ' + L(s).job.toLowerCase() + '. Денег больше, свободного времени меньше.'; },
     choices: [
-      { id: 'take', label: 'Согласиться на повышение', sub: '+{14000} ₽/мес, больше ответственности',
+      { id: 'take', label: 'Согласиться на повышение', sub: '+{+14000} ₽/мес, больше ответственности',
         apply: function (s, a) { a.incomeDelta(s, sum(s, 14000)); a.life(s, { promote: 1 }); a.energy(s, -6); a.mood(s, 2, 1); } },
       { id: 'decline', label: 'Остаться на своём месте', sub: 'Спокойнее, но рост откладывается',
         apply: function (s, a) { a.mood(s, 3, 2); a.energy(s, 3); } }
@@ -3450,9 +3490,9 @@
     shortTitle: 'Работа дальше', title: 'Зовут на работу на другом конце города',
     text: function (s) { var l = L(s); return 'Зарплата заметно выше, но дорога станет длиннее: сейчас ' + l.commute + ' мин в одну сторону, будет ' + (l.commute + (l.car ? 20 : 40)) + '. ' + (l.car ? 'На машине это терпимо.' : 'Без машины это два часа в день в транспорте.'); },
     choices: [
-      { id: 'take', label: 'Перейти', sub: '+{9000} ₽/мес, дольше дорога',
+      { id: 'take', label: 'Перейти', sub: '+{+9000} ₽/мес, дольше дорога',
         apply: function (s, a) { var l = L(s); a.incomeDelta(s, sum(s, 9000)); a.life(s, { commute: l.commute + (l.car ? 20 : 40) }); a.mood(s, 2, -2); } },
-      { id: 'remote', label: 'Попросить два дня из дома', sub: '+{4000} ₽/мес, если согласятся',
+      { id: 'remote', label: 'Попросить два дня из дома', sub: '+{+4000} ₽/мес, если согласятся',
         apply: function (s, a) { a.gamble(s, 'life-job-far-remote', [
           { p: .55, label: 'Согласились на гибрид', good: true, effect: function (s, a) { a.incomeDelta(s, sum(s, 4000)); a.life(s, { commute: L(s).commute + 10 }); a.mood(s, 3, 1); } },
           { p: .45, label: 'Гибрид не дали, остались на месте', effect: function (s, a) { a.mood(s, -1, 0); } }
@@ -3480,6 +3520,8 @@
 
   ev('life-move-closer', {
     kind: 'opportunity', tags: ['life', 'housing', 'energy', 'easy', 'mid', 'hard'], concept: 'energy',
+    // Своё жильё или ипотеку на съёмную рядом с работой не меняют.
+    fit: { home: ['rent', 'room', 'parents'] },
     requires: function (s) { return L(s).commute >= 45; },
     shortTitle: 'Переезд', title: 'Квартира в двадцати минутах от работы',
     text: function (s) { var l = L(s); return (l.home === 'С родителями' ? 'Можно наконец съехать от родителей' : 'Сдаётся квартира рядом с работой') + ': дорога сократится с ' + l.commute + ' до 20 минут. Аренда выше нынешних расходов на жильё на ' + rub(s, 9000) + ' в месяц, плюс переезд.'; },
@@ -3507,6 +3549,148 @@
     ]
   });
 
+  /*
+   *  ОФФЕРЫ И ПРОФЕССИЯ
+   *
+   *  Работа в жизни меняется не только повышением. Зовут к конкурентам,
+   *  предлагают руководить людьми, звать в стартап за долю, пересесть на
+   *  удалёнку за меньшие деньги, переучиться. У каждого варианта своя цена:
+   *  деньги, силы, дорога, риск остаться без работы.
+   */
+
+  ev('job-headhunter', {
+    kind: 'offer', tags: ['life', 'career', 'income', 'easy', 'mid', 'hard'], concept: 'negotiation',
+    fit: { student: false },
+    shortTitle: 'Зовут к конкурентам', title: 'Пишет рекрутер конкурентов',
+    text: function (s) {
+      return 'Та же должность — «' + L(s).job.toLowerCase() + '», — но на ' + money(raise(s, 16000)) +
+        ' в месяц больше. Новое место, испытательный срок три месяца. Можно перейти, а можно прийти с этим письмом к своему руководителю.';
+    },
+    choices: [
+      { id: 'go', label: 'Перейти', sub: '+{+16000} ₽/мес, испытательный срок',
+        apply: function (s, a) { a.incomeDelta(s, sum(s, 16000)); a.energy(s, -8); a.mood(s, -2, 3); a.flag(s, 'probation'); a.schedule(s, 3, 'arc-probation'); } },
+      { id: 'counter', label: 'Попросить контроффер у своего', sub: 'Шанс 50% на +{+10000} ₽/мес без смены места',
+        concept: 'negotiation',
+        apply: function (s, a) { a.energy(s, -4); a.gamble(s, 'job-counter', [
+          { p: .5, label: 'Свой руководитель поднял зарплату: +{+10000} ₽/мес', good: true, effect: function (s, a) { a.incomeDelta(s, sum(s, 10000)); a.mood(s, 6, 2); } },
+          { p: .3, label: 'Не подняли, но и не обиделись', effect: function (s, a) { a.mood(s, -2, 0); } },
+          { p: .2, label: 'Руководитель обиделся: отношения испортились', bad: true, effect: function (s, a) { a.mood(s, -8, -5); a.energy(s, -6); } }
+        ]); } },
+      { id: 'stay', label: 'Остаться и не дёргаться', sub: 'Знакомая команда, никакого риска',
+        apply: function (s, a) { a.mood(s, 3, 1); a.energy(s, 3); } }
+    ]
+  });
+
+  ev('job-lead-offer', {
+    kind: 'opportunity', tags: ['life', 'career', 'income', 'energy', 'mid', 'hard'], concept: 'energy',
+    requires: function (s, E) { var l = L(s); return s.month >= 8 && l.jobLevel >= 2 && l.jobLevel < E.JOB_LADDER.length - 1; },
+    shortTitle: 'Вести людей', title: 'Предлагают руководить группой',
+    text: function (s, E) {
+      var l = L(s), cap = E.jobCap(l.eduRank);
+      return 'Нужен руководитель группы из пяти человек. Деньги больше, но встречи съедят половину дня, а за чужие ошибки отвечать вам. ' +
+        (l.jobLevel >= cap ? 'Без образования посильнее дадут только «исполняющего обязанности» — с прибавкой поменьше.' :
+          'Можно отказаться и расти как эксперт: тоже прибавка, только меньше.');
+    },
+    choices: [
+      { id: 'lead', label: 'Стать руководителем', sub: '+{+20000} ₽/мес, −сил каждый квартал',
+        apply: function (s, a, E) { var l = L(s); var full = l.jobLevel < E.jobCap(l.eduRank);
+          a.incomeDelta(s, sum(s, full ? 20000 : 9000)); if (full) a.life(s, { promote: 1 }); else a.life(s, { job: 'И. о. руководителя' });
+          a.energy(s, -14); a.mood(s, -2, 3);
+          a.defer(s, 3, { energy: -8, label: 'Люди, отчёты, встречи', type: 'bad' });
+          a.defer(s, 6, { energy: -6, calm: -3, label: 'Чужие ошибки — ваши ошибки', type: 'bad' }); } },
+      { id: 'expert', label: 'Расти как эксперт', sub: '+{+8000} ₽/мес, свои задачи',
+        apply: function (s, a) { a.incomeDelta(s, sum(s, 8000)); a.energy(s, -3); a.mood(s, 3, 2); } },
+      { id: 'no', label: 'Отказаться', sub: 'Всё как есть',
+        apply: function (s, a) { a.energy(s, 4); a.mood(s, 1, 1); } }
+    ]
+  });
+
+  ev('job-startup', {
+    kind: 'opportunity', tags: ['life', 'career', 'risk', 'invest', 'mid', 'hard'], concept: 'risk',
+    requires: function (s) { return s.month >= 6 && s.month <= 40; },
+    shortTitle: 'Стартап', title: 'Зовут в стартап за долю',
+    text: function (s) {
+      return 'Знакомые запускают сервис и зовут к себе: зарплата на ' + money(sum(s, 12000)) +
+        ' меньше нынешней, зато доля в компании. Через полтора-два года всё прояснится: продадут, будут жить скромно или закроются.';
+    },
+    choices: [
+      { id: 'join', label: 'Уйти в стартап', sub: '−{12000} ₽/мес, доля в компании',
+        apply: function (s, a) { a.incomeDelta(s, -sum(s, 12000)); a.energy(s, -10); a.mood(s, -3, 8); a.flag(s, 'startup');
+          a.gamble(s, 'job-startup-fate', [
+            { p: .22, label: 'Стартап купили: доля превратилась в деньги', good: true, effect: function (s, a) { a.defer(s, 20, { cash: sum(s, 650000), income: sum(s, 12000), label: 'Сделка закрыта: выплата за долю', type: 'good', calm: 10 }); } },
+            { p: .48, label: 'Стартап живёт, но без чуда', effect: function (s, a) { a.defer(s, 20, { income: sum(s, 6000), label: 'Стартап окреп: зарплату подняли', type: 'good' }); } },
+            { p: .30, label: 'Стартап не взлетел', bad: true, effect: function (s, a) { a.defer(s, 16, { income: -sum(s, 20000), calm: -10, label: 'Стартап закрылся: месяц на поиски работы', type: 'bad' }); a.defer(s, 18, { income: sum(s, 28000), label: 'Нашли работу в найме', type: 'good' }); } }
+          ]); } },
+      { id: 'consult', label: 'Помогать по вечерам', sub: '+{+5000} ₽/мес, −сил, без доли',
+        apply: function (s, a) { a.incomeDelta(s, sum(s, 5000)); a.energy(s, -12); a.mood(s, 1, 2); } },
+      { id: 'no', label: 'Остаться в найме', sub: 'Стабильная зарплата',
+        apply: function (s, a) { a.mood(s, 2, -1); } }
+    ]
+  });
+
+  ev('job-remote-cut', {
+    kind: 'offer', tags: ['life', 'career', 'energy', 'housing', 'easy', 'mid', 'hard'], concept: 'energy',
+    requires: function (s) { return L(s).commute >= 30 && s.month >= 4; },
+    shortTitle: 'Удалёнка', title: 'Удалёнка, но за меньшие деньги',
+    text: function (s) {
+      var l = L(s);
+      return 'Компания переводит часть людей на удалёнку и снижает им оклад на 10%. Дорога сейчас — ' + l.commute +
+        ' мин в одну сторону: это почти ' + Math.round(l.commute * 2 * 21 / 60) + ' часов в месяц. Плюс проезд и обеды вне дома.';
+    },
+    choices: [
+      { id: 'remote', label: 'Перейти на удалёнку', sub: '−10% дохода, дорога — ноль',
+        apply: function (s, a) { a.incomeDelta(s, -Math.round(s.income * 0.1)); a.mandatoryDelta(s, -sum(s, 3500)); a.life(s, { commute: 5 }); a.energy(s, 10); a.mood(s, 2, 4); a.trust(s, 3); } },
+      { id: 'hybrid', label: 'Два дня из дома', sub: '−4% дохода, дорога реже',
+        apply: function (s, a) { var l = L(s); a.incomeDelta(s, -Math.round(s.income * 0.04)); a.mandatoryDelta(s, -sum(s, 1500)); a.life(s, { commute: Math.max(5, Math.round(l.commute * 0.6)) }); a.energy(s, 5); a.mood(s, 1, 2); } },
+      { id: 'office', label: 'Остаться в офисе', sub: 'Доход прежний, дорога тоже',
+        apply: function (s, a) { a.mood(s, 0, -1); } }
+    ]
+  });
+
+  ev('job-retrain', {
+    kind: 'opportunity', tags: ['life', 'career', 'income', 'save', 'mid', 'hard'], concept: 'opportunity',
+    requires: function (s) { return s.month >= 6 && s.month <= 42; },
+    shortTitle: 'Новая профессия', title: 'Переучиться на профессию, где платят больше',
+    text: function (s) {
+      return 'Полгода интенсивного курса — ' + money(sum(s, 90000)) + '. На это время придётся перейти на неполный день: доход упадёт на ' +
+        money(sum(s, 20000)) + ' в месяц. После курса берут примерно троих из пяти, и там платят заметно больше.';
+    },
+    choices: [
+      { id: 'go', label: 'Учиться с отрывом от работы', sub: '{90000} ₽ и −{20000} ₽/мес на полгода',
+        apply: function (s, a) { a.spend(s, sum(s, 90000), 'Курс переподготовки', 'invested'); a.tempIncome(s, -sum(s, 20000), 6, { label: 'Курс окончен, снова полный день' });
+          a.energy(s, -12); a.life(s, { study: 1 }); a.mood(s, -3, 4);
+          a.gamble(s, 'job-retrain-result', [
+            { p: .6, label: 'После курса взяли на новую профессию', good: true, effect: function (s, a) { a.defer(s, 7, { income: sum(s, 30000), label: 'Новая профессия: зарплата выше', type: 'good', calm: 6 }); } },
+            { p: .4, label: 'Сразу на новую профессию не взяли', bad: true, effect: function (s, a) { a.defer(s, 7, { calm: -6, label: 'Новую работу пока не нашли', type: 'bad' }); } }
+          ]); } },
+      { id: 'evening', label: 'Учиться по вечерам, не уходя с работы', sub: '{90000} ₽, год вместо полугода, −сил',
+        apply: function (s, a) { a.spend(s, sum(s, 90000), 'Курс переподготовки', 'invested'); a.energy(s, -22); a.defer(s, 4, { energy: -10, label: 'Работа днём, учёба вечером', type: 'bad' }); a.life(s, { study: 1 }); a.mood(s, -2, -2);
+          a.gamble(s, 'job-retrain-evening', [
+            { p: .45, label: 'Дотянули курс и нашли работу', good: true, effect: function (s, a) { a.defer(s, 12, { income: sum(s, 26000), label: 'Новая профессия: зарплата выше', type: 'good' }); } },
+            { p: .55, label: 'Курс дотянули, но с работой пока не вышло', bad: true, effect: function (s, a) { a.mood(s, -4, 0); } }
+          ]); } },
+      { id: 'no', label: 'Остаться в своей профессии', sub: 'Без расходов и риска',
+        apply: function (s, a) { a.mood(s, 1, 0); } }
+    ]
+  });
+
+  ev('job-shift-trip', {
+    kind: 'offer', tags: ['life', 'sidejob', 'income', 'energy', 'easy', 'mid', 'hard'], concept: 'energy',
+    shortTitle: 'Командировка', title: 'Длинная командировка за двойную ставку',
+    text: function (s) {
+      return 'Два месяца на объекте в другом городе. Платят вдвое: ' + money(sum(s, 40000)) +
+        ' в месяц сверху, жильё за счёт компании. Дома вас не будет, а близкие этому не рады.';
+    },
+    choices: [
+      { id: 'go', label: 'Поехать', sub: '+{40000} ₽/мес на два месяца, −доверие',
+        apply: function (s, a) { a.tempIncome(s, sum(s, 40000), 2, { label: 'Командировка закончилась' }); a.energy(s, -18); a.trust(s, -8); a.mood(s, -3, -4); } },
+      { id: 'half', label: 'Поехать на месяц', sub: '+{40000} ₽ один раз',
+        apply: function (s, a) { a.tempIncome(s, sum(s, 40000), 1, { label: 'Командировка закончилась' }); a.energy(s, -9); a.trust(s, -3); a.mood(s, -1, -2); } },
+      { id: 'no', label: 'Отказаться', sub: 'Остаться дома',
+        apply: function (s, a) { a.trust(s, 3); a.mood(s, 1, 2); } }
+    ]
+  });
+
   ['dental', 'appliance-break', 'wedding-invite', 'vacation', 'gym-health',
    'friend-loan', 'scam-bank-call', 'scam-fine', 'side-job', 'freelance',
    'raise-ask', 'promotion-load', 'subs-creep', 'buy-phone', 'health-signal',
@@ -3528,7 +3712,9 @@
    'daily-friend-business', 'daily-guarantor-ask', 'daily-card-fraud',
    'daily-used-car', 'daily-crypto-hype', 'daily-invest-regular',
    // Жизнь: эти три могут прийти в любой месяц, остальные — по условиям
-   'life-courses', 'life-job-far', 'life-esop'
+   'life-courses', 'life-job-far', 'life-esop',
+   // Офферы: переход к конкурентам и командировка — без условий появления
+   'job-headhunter', 'job-shift-trip'
   ].forEach(function (id) { if (POOL[id]) POOL[id].filler = true; });
 
   root.EventPool = POOL;

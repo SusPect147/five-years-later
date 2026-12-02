@@ -448,6 +448,48 @@ near('точный прогноз -> ошибка 0', E.forecastError(1000, 1000
 near('вдвое меньше -> ошибка 50%', E.forecastError(500, 1000), 0.5, 1e-12);
 near('вдвое больше -> ошибка 100%', E.forecastError(2000, 1000), 1, 1e-12);
 
+console.log('\n=== Обещанная прибавка = начисленной ===');
+(function () {
+  [62000, 80000, 100000, 130000, 160000].forEach(function (inc) {
+    var s = { income: inc, _baseIncome: 62000 };
+    var shown = E.fillText(s, '{+=21000}').replace(/\D/g, '');
+    var before = s.income;
+    E.api.incomeDelta(s, 21000);
+    ok('доход ' + inc + ': в тексте ' + shown + ', начислено ' + Math.round(s.income - before),
+      +shown === Math.round(s.income - before));
+    var s2 = { income: inc, _baseIncome: 62000 };
+    var shown2 = E.fillText(s2, '{+14000}').replace(/\D/g, '');
+    var b2 = s2.income;
+    E.api.incomeDelta(s2, E.scaleAmount(s2, 14000));
+    ok('доход ' + inc + ': «{+14000}» совпадает с начислением', +shown2 === Math.round(s2.income - b2));
+  });
+  var s3 = { income: 150000, _baseIncome: 62000 };
+  var b3 = s3.income;
+  E.api.incomeDelta(s3, 24000, true);
+  ok('аренда и доля в деле — без убывающей отдачи', s3.income - b3 === 24000);
+})();
+
+console.log('\n=== События про жизнь героя ===');
+(function () {
+  var wrongKids = [], wrongPet = [], wrongRent = [];
+  Content.scenarios.forEach(function (scn) {
+    var prof = E.scenarioProfile(scn);
+    for (var k = 0; k < 6; k++) {
+      build(scn, 'fit' + k).events.forEach(function (e) {
+        var base = String(e.id).split('@')[0].replace(/-repeat-\d+$/, '');
+        if (base === 'family-child-school' && !prof.kids) wrongKids.push(scn.id);
+        if (base === 'daily-pet-vet' && !prof.pet) wrongPet.push(scn.id);
+        if ((base === 'rent-hike' || base === 'daily-rent-raise') && ['rent', 'room'].indexOf(prof.home) === -1) wrongRent.push(scn.id);
+      });
+    }
+  });
+  ok('«Школа ребёнка» — только там, где есть дети', !wrongKids.length, wrongKids.slice(0, 3).join(', '));
+  ok('«Питомец заболел» — только там, где есть питомец', !wrongPet.length, wrongPet.slice(0, 3).join(', '));
+  ok('«Аренда дороже» — только у тех, кто снимает', !wrongRent.length, wrongRent.slice(0, 3).join(', '));
+  var p1 = E.scenarioProfile(Content.scenarios.filter(function (x) { return x.id === 'l2-career-jump'; })[0]);
+  ok('«car» внутри «career» не даёт машину', p1.car === false);
+})();
+
 console.log('\n----------------------------------------');
 console.log('Пройдено: ' + passed + ',  провалено: ' + failed);
 console.log('----------------------------------------\n');
