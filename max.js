@@ -217,6 +217,22 @@
    * Запуск
    * ---------------------------------------------------------------- */
 
+  /*
+   * Чужая партия по ссылке (startapp=r_<код>). Чтение публичное: подпись
+   * не нужна, поэтому работает и в обычном браузере. Код проверяется
+   * ещё здесь — в запрос уходит только 12 символов [a-z0-9].
+   */
+  B.fetchShared = function (code) {
+    if (!/^[a-z0-9]{12}$/.test(String(code || ''))) return Promise.resolve({ error: 'bad_code' });
+    return fetch(API, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'shared', code: String(code) })
+    }).then(function (r) { return r.json().catch(function () { return { error: 'bad_json' }; }); },
+      function () { return { error: 'offline' }; });
+  };
+  if (B.state && B.state.pendingShare && B.openShared) B.openShared(B.fetchShared(B.state.pendingShare));
+
   // Без подписи MAX сервер не примет ни партию, ни прогресс — в обычном
   // браузере игра просто остаётся локальной.
   if (!launchParams()) return;
@@ -237,6 +253,21 @@
         if (res && res.ok) { writeJSON(QUEUE_KEY, []); board = []; writeJSON(CACHE_KEY, board); refreshBoard(); }
         return res;
       });
+    }
+  };
+
+  /*
+   * Ссылка на свою партию (и, по желанию, картинка итога). Сервер
+   * проверяет партию тем же движком и выдаёт короткий код; картинку
+   * кладёт в публичное хранилище, чтобы MAX мог её скачать.
+   */
+  window.FylShare = {
+    create: function (opts) {
+      var payload = currentRunPayload(null);
+      if (!payload) return Promise.resolve({ error: 'no_run' });
+      payload.action = 'share';
+      if (opts && opts.image) payload.image = opts.image;
+      return post(payload).catch(function () { return { error: 'offline' }; });
     }
   };
 

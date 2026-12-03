@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light dark" id="meta-scheme">
 <meta name="theme-color" content="#F5F5F7">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,6 +33,10 @@
   function paint(t) {
     try {
       document.documentElement.setAttribute('data-theme', t);
+      // Светлой теме — «only light»: иначе WebView в MAX при тёмном телефоне
+      // сам перекрашивает страницу
+      var cs = document.getElementById('meta-scheme');
+      if (cs) cs.setAttribute('content', t === 'dark' ? 'dark' : 'only light');
       var m = document.querySelector('meta[name="theme-color"]');
       if (m) m.setAttribute('content', t === 'dark' ? '#000000' : '#F5F5F7');
     } catch (e) {}
@@ -2248,7 +2252,7 @@ html.lvl-grabbing,html.lvl-grabbing *{cursor:grabbing !important}
 
 .sheet-wrap{
   position:relative;
-  animation:sheet-rise var(--t-screen) var(--ease-out) both;
+  animation:sheet-rise var(--t-screen) var(--ease-out) backwards;
 }
 @keyframes sheet-rise{
   from{opacity:0;transform:translateY(18px) scale(.985)}
@@ -2352,7 +2356,7 @@ html.lvl-grabbing,html.lvl-grabbing *{cursor:grabbing !important}
              border-color var(--t-base) var(--ease),
              transform var(--t-micro) var(--ease-out),
              box-shadow var(--t-base) var(--ease);
-  animation:choice-in 340ms var(--ease-out) both;
+  animation:choice-in 340ms var(--ease-out) backwards;
 }
 .choice:nth-child(1){animation-delay:40ms}
 .choice:nth-child(2){animation-delay:90ms}
@@ -4294,12 +4298,12 @@ html.no-sat{--sat:0px}
    страницы, если телефон в тёмной теме: кремовый фон становится чёрным,
    а синий акцент остаётся — получается ни то ни другое. Объявляем, что
    у страницы есть своя тёмная тема, и браузер её больше не трогает.
-   Корню — «light dark» (это и выключает затемнение), а содержимому —
-   ровно та схема, что выбрана в игре, чтобы ползунки и поля ввода
-   рисовались в нужных цветах. */
-html{color-scheme:light dark}
-body{color-scheme:light}
-html[data-theme="dark"] body{color-scheme:dark}
+   Раньше корню стояло «light dark», а содержимому — «light»: WebView
+   решал, что светлое содержимое можно затемнить, и красил карточки в
+   чёрное поверх светлой темы. Теперь схема — ровно выбранная в игре,
+   а у светлой — «only light»: это прямой запрет авто-затемнения. */
+html,html body{color-scheme:only light}
+html[data-theme="dark"],html[data-theme="dark"] body{color-scheme:dark}
 .screen{
   padding-left:max(var(--sp-4), env(safe-area-inset-left));
   padding-right:max(var(--sp-4), env(safe-area-inset-right));
@@ -4317,7 +4321,7 @@ html[data-theme="dark"] body{color-scheme:dark}
   .ln-input{font-size:16px;height:52px}
 
   /* Прокрутка внутри окна не должна утягивать за собой страницу */
-  .modal-wrap,.ex-scroll,.sheet,.modal{overscroll-behavior:contain}
+  .modal-wrap,.ex-scroll,.modal{overscroll-behavior:contain}
   .ex-scroll,.modal{-webkit-overflow-scrolling:touch}
 
   /* Карточки профиля: на узком экране подписи не режутся */
@@ -5015,7 +5019,7 @@ h1,h2,h3,h4{font-weight:700}
 .choice{
   border-radius:20px;
   transition:transform 140ms ease-out,background 160ms var(--ease),box-shadow 200ms var(--ease);
-  animation:choice-in 260ms var(--ease-out) both;
+  animation:choice-in 260ms var(--ease-out) backwards;
 }
 .choice:hover{transform:none !important}
 @media (hover:hover) and (pointer:fine){
@@ -5029,7 +5033,10 @@ h1,h2,h3,h4{font-weight:700}
 .choice.picked{background:var(--acc-wash) !important;box-shadow:0 0 0 2px var(--acc) !important;transform:none !important}
 .choice:hover .choice-key{transform:none}
 @keyframes choice-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.sheet-wrap{animation:sheet-rise 300ms var(--ease-out) both}
+/* backwards, а не both: после анимации у карточки не остаётся transform,
+   и Android WebView не держит её в слое старого размера — иначе
+   выросшая карточка рисовалась «обрезанной» по старой высоте */
+.sheet-wrap{animation:sheet-rise 300ms var(--ease-out) backwards}
 @keyframes sheet-rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 .sheet-wrap.commit{animation:sheet-commit 300ms ease-in forwards}
 @keyframes sheet-commit{to{opacity:0;transform:translateY(-10px)}}
@@ -6484,6 +6491,118 @@ html[data-skin] .status-panel.collapsed .bar-value{font-size:15px !important;let
 
 /* @@SKINS3-END@@ */
 
+
+/* ==================================================================
+   НИЖНИЙ ЛИСТ
+   Все всплывающие окна (подтверждение, удаление, оформление, случайный
+   сценарий) выезжают снизу и прижаты к нижнему краю: скруглены только
+   сверху, сверху — полоска-ручка, за которую лист тянут вниз.
+   ================================================================== */
+.cs-wrap,.roll-wrap{align-items:flex-end !important;justify-content:center !important;padding:0 !important;
+  background:rgba(0,0,0,calc(.42 - var(--sheet-drag,0) * .3)) !important}
+.cs-wrap .cs-card,.roll-wrap .roll-card{
+  margin:0 auto !important;width:100%;max-width:560px;
+  border-radius:28px 28px 0 0 !important;
+  padding-top:0 !important;padding-bottom:calc(22px + env(safe-area-inset-bottom)) !important;
+  border-bottom:0 !important;
+  max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;
+  opacity:1 !important;
+  transform:translate3d(0,100%,0);
+  transition:transform .46s cubic-bezier(.2,.9,.25,1) !important;
+  box-shadow:0 -12px 50px rgba(0,0,0,.28) !important;
+}
+.cs-wrap.in .cs-card,.roll-wrap.in .roll-card{transform:none}
+.cs-card.dragging,.roll-card.dragging{transition:none !important;user-select:none}
+.sheet-grab{display:flex;justify-content:center;align-items:center;height:26px;margin:0 -22px 6px;
+  cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent;position:sticky;top:0;z-index:2}
+.roll-card .sheet-grab{margin:0 -18px 4px}
+.sheet-grab i{display:block;width:42px;height:5px;border-radius:3px;background:var(--line-3);opacity:.7;transition:opacity .2s,width .25s}
+.sheet-grab:hover i,.dragging .sheet-grab i{opacity:1;width:52px}
+.dragging .sheet-grab{cursor:grabbing}
+.sheet-grab:focus-visible{outline:none}
+.sheet-grab:focus-visible i{box-shadow:0 0 0 3px var(--acc-line)}
+html[data-skin] .cs-wrap .cs-card,html[data-skin] .roll-wrap .roll-card{border-radius:var(--t-r-l) var(--t-r-l) 0 0 !important;border-bottom:0 !important}
+html[data-skin="term"] .cs-wrap .cs-card,html[data-skin="term"] .roll-wrap .roll-card{border-radius:20px 20px 0 0 !important}
+html[data-skin="bourse"] .cs-wrap .cs-card,html[data-skin="bourse"] .roll-wrap .roll-card{border-radius:6px 6px 0 0 !important}
+html[data-skin] .sheet-grab i{background:rgba(var(--t-fg-rgb),.35)}
+
+/* Шторка «Оформление»: чуть выше середины экрана, список листается */
+.look-sheet .cs-card{height:min(62dvh,620px);display:flex;flex-direction:column;overflow:hidden !important;text-align:left}
+.look-sheet .ls-head{flex:none;text-align:center;padding:0 0 12px;border-bottom:1px solid var(--line)}
+.look-sheet .ls-head .cs-title{margin:0 0 4px}
+.look-sheet .look-picker{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -6px;padding:12px 6px 8px;
+  -webkit-overflow-scrolling:touch;scroll-behavior:smooth}
+.look-sheet .cs-actions{flex:none;margin-top:10px}
+.look-section .pr-rval{color:var(--txt-3)}
+.look-section{margin-bottom:22px}
+.look-sheet .look-picker{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 28px),transparent)}
+
+/* ---------- Карточка решения ждёт следующий ход ---------- */
+.sheet-wrap.waiting .sheet > *{opacity:0;transition:opacity .22s ease .12s}
+.sheet-wrap.waiting .sheet > .sheet-wait{opacity:1}
+.sheet-wrap.waiting .sheet::before{opacity:.35;transition:opacity .3s}
+.sheet-wait{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);
+  display:flex;flex-direction:column;align-items:center;gap:10px;
+  color:var(--txt-3);font-size:15px;font-weight:600;letter-spacing:-.01em;
+  animation:wait-in .35s var(--ease-out) both;pointer-events:none}
+.sheet-wait .ic svg{width:26px;height:26px;opacity:.8}
+@keyframes wait-in{from{opacity:0;transform:translateY(calc(-50% + 6px))}to{opacity:1;transform:translateY(-50%)}}
+html[data-skin] .sheet-wait{color:rgba(var(--t-fg-rgb),.5)}
+@media (prefers-reduced-motion:reduce){.sheet-wait{animation:none}}
+
+/* ---------- Строка состояния прилипает к шапке ---------- */
+@media (max-width:720px){
+  .status-panel.collapsed{position:sticky;top:calc(var(--hud-h,64px) + 12px);z-index:40}
+  .status-panel.collapsed .sp-head{max-width:64px;overflow:hidden;
+    transition:opacity .25s ease,max-width .35s var(--ease-out),padding .35s var(--ease-out)}
+  .status-panel.collapsed .bars-4{transition:padding .35s var(--ease-out)}
+  .status-panel.collapsed.stuck .sp-head{opacity:0;max-width:0;padding-left:0;padding-right:0;pointer-events:none}
+  .status-panel.collapsed.stuck .bars-4{padding-right:14px}
+  .status-panel.collapsed.stuck{box-shadow:0 10px 28px rgba(0,0,0,.22),var(--sh-card)}
+}
+
+/* ---------- Свёрнутое состояние: числа не наезжают на соседей ---------- */
+@media (max-width:720px){
+  .status-panel.collapsed .bars-4{display:flex !important;flex-direction:row !important;flex-wrap:nowrap !important;align-items:center;justify-content:space-between;gap:8px}
+  .status-panel.collapsed .bars-4 .bar{flex:0 1 auto;min-width:0;overflow:hidden}
+  .status-panel.collapsed .bar-right{flex-wrap:nowrap;white-space:nowrap}
+  .status-panel.collapsed .bar-head{min-width:0}
+}
+@media (max-width:370px){
+  .status-panel.collapsed .bar-delta{display:none}
+}
+
+/* ---------- Портфель: цифры не прижаты к краю ---------- */
+.portfolio-panel .pf-row{padding:12px 16px 12px 14px}
+
+/* ---------- График итога: числа над графиком ---------- */
+.chart .chart-tip{position:static;transform:none !important;margin:0 0 12px !important;min-width:0;width:auto;
+  opacity:1;box-shadow:none;background:var(--s-2);border-color:transparent;
+  display:grid;grid-template-columns:1fr;gap:1px 18px;padding:10px 12px}
+.chart .chart-tip .ct-when{margin-bottom:4px}
+.chart .chart-tip .ct-gap{margin-top:6px}
+@media (min-width:560px){
+  .chart .chart-tip{grid-template-columns:1fr 1fr}
+  .chart .chart-tip .ct-when,.chart .chart-tip .ct-gap{grid-column:1 / -1}
+}
+
+/* ---------- Чужая партия по ссылке ---------- */
+.shared-wait{margin:12vh auto 0;max-width:420px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;
+  padding:32px 24px;border-radius:24px;background:var(--s-1);box-shadow:var(--sh-card)}
+.shared-wait > .ic svg{width:30px;height:30px;color:var(--txt-3)}
+.sw-title{margin:0;font-size:20px;font-weight:700;letter-spacing:-.02em}
+.sw-text{margin:0 0 6px;color:var(--txt-3);font-size:14.5px;line-height:1.5}
+.shared-banner{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 16px;padding:16px 18px;border-radius:22px;
+  background:var(--acc-dim);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 30%,transparent)}
+.sb-text{flex:1 1 240px;min-width:0;display:grid;gap:3px}
+.sb-kicker{font-size:12px;font-weight:700;color:var(--acc);letter-spacing:.02em}
+.sb-title{font-size:18px;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
+.sb-sub{font-size:13.5px;color:var(--txt-3);line-height:1.45}
+.shared-banner .primary-btn{flex:none}
+@media (max-width:560px){.shared-banner .primary-btn{width:100%}}
+.img-sheet .cs-card{text-align:center}
+.img-sheet-pic{display:block;width:100%;max-height:52dvh;object-fit:contain;margin:6px 0 4px;border-radius:14px;
+  -webkit-touch-callout:default;user-select:auto}
 /* @@V4-END@@ */
 </style>
 </head>

@@ -369,6 +369,7 @@
       // Светлая или тёмная тема снимает секретное оформление
       if (Look.isTerm()) Look.clearSkin();
       document.documentElement.setAttribute('data-theme', t);
+      Theme.scheme(t);
       // Приватное окно запрещает запись — это не ошибка игры
       feature(function () { localStorage.setItem(Theme.KEY, t); });
       var m = document.querySelector('meta[name="theme-color"]');
@@ -377,6 +378,13 @@
 
     toggle: function () {
       Theme.apply(Theme.current() === 'dark' ? 'light' : 'dark');
+    },
+
+    /* Схема для браузера: светлой — «only light», чтобы WebView в MAX
+       не затемнял её сам, когда телефон в тёмной теме. */
+    scheme: function (t) {
+      var cs = document.getElementById && document.getElementById('meta-scheme');
+      if (cs && cs.setAttribute) cs.setAttribute('content', t === 'dark' ? 'dark' : 'only light');
     }
   };
 
@@ -447,6 +455,7 @@
         var html = document.documentElement;
         html.setAttribute('data-skin', id);
         html.setAttribute('data-theme', 'dark');
+        Theme.scheme('dark');
         feature(function () { localStorage.setItem(Look.KEY, id); localStorage.setItem('five-years.term-seen', '1'); });
         var m = document.querySelector('meta[name="theme-color"]');
         if (m) m.setAttribute('content', SKINS[id].bar);
@@ -649,12 +658,17 @@
   function showLookSheet(after) {
     var sh = openSheet('look-sheet');
     var c = sh.card;
-    var ic = el('div', 'cs-icon');
-    ic.appendChild(icon('spark'));
-    c.appendChild(ic);
-    c.appendChild(el('h3', 'cs-title', 'Оформление'));
-    c.appendChild(el('p', 'cs-text', 'Светлое, тёмное — или секретное, «Терминал».'));
-    c.appendChild(buildLookPicker(function () { if (after) setTimeout(after, 30); }));
+    var head = el('div', 'ls-head');
+    head.appendChild(el('h3', 'cs-title', 'Оформление'));
+    head.appendChild(el('p', 'cs-text', 'Светлое, тёмное — или одно из секретных'));
+    c.appendChild(head);
+    var list = buildLookPicker(function () { if (after) setTimeout(after, 30); });
+    c.appendChild(list);
+    // Выбранная тема — сразу на виду, даже если она в конце списка
+    setTimeout(function () {
+      var on = list.querySelector('.look-opt.on');
+      if (on && on.offsetTop + on.offsetHeight > list.clientHeight) list.scrollTop = on.offsetTop - 12;
+    }, 30);
     var acts = el('div', 'cs-actions');
     var done = el('button', 'ghost-btn cs-no');
     done.appendChild(el('span', null, 'Готово'));
@@ -2971,6 +2985,7 @@
     play.onclick = function () { MaxBridge.haptic('medium'); close(true); };
     x.onclick = function () { close(false); };
     wrap.onclick = function (e) { if (e.target === wrap && !spinning) close(false); };
+    sheetDrag(wrap, card, function () { return !spinning; }, function () { close(false); });
     document.addEventListener('keydown', onKey);
 
     // Окно сначала появляется, потом барабан трогается — иначе первые
@@ -3472,9 +3487,16 @@
     var wrap = el('div', 'menu-wrap');
     wrap.appendChild(header('Настройки', 'Оформление, данные и сведения о приложении'));
 
-    var lookSec = el('section', 'look-section');
-    lookSec.appendChild(el('div', 'section-label', 'Оформление'));
-    lookSec.appendChild(buildLookPicker());
+    wrap.appendChild(el('div', 'section-label', 'Оформление'));
+    var lookSec = prGroup(null);
+    var lookRow = prRow('spark', 'Тема', Look.title(), function () {
+      showLookSheet(function () {
+        var v = lookRow.querySelector('.pr-rval');
+        if (v) v.textContent = Look.title();
+      });
+    });
+    lookSec.list.appendChild(lookRow);
+    lookSec.classList.add('look-section');
     wrap.appendChild(lookSec);
     wrap.appendChild(el('div', 'section-label', 'О приложении'));
 
@@ -3716,6 +3738,7 @@
       spHead.appendChild(spMore);
       spHead.setAttribute('aria-expanded', Store.data.statusOpen ? 'true' : 'false');
       spHead.onclick = function () {
+        if (stats.classList.contains('stuck')) return;
         var open = stats.classList.contains('collapsed');
         animateHeight(stats, function () { stats.classList.toggle('collapsed', !open); });
         spHead.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -3765,6 +3788,7 @@
       });
       stats.appendChild(barsBox);
       side.appendChild(stats);
+      statusStick();
 
       // Жизнь: работа, образование, жильё, машина, дорога
       side.appendChild(buildSidePanel('life-panel', 'Жизнь', 'lf-sub', 'lf-body'));
@@ -4672,13 +4696,15 @@
         var pay = el('button', 'wl-act strong');
         pay.appendChild(icon('check'));
         pay.appendChild(el('span', null, 'Погасить'));
-        pay.disabled = !canTrade() || (st.cash < 500 && st.reserve < 500);
+        // Минимальный платёж — 500 ₽, но хвост меньше 500 ₽ гасится целиком
+        var need = Math.min(500, Math.ceil(d.balance));
+        pay.disabled = !canTrade() || (st.cash < need && st.reserve < 500);
         pay.onclick = function () {
           var maxCash = Math.min(Math.ceil(d.balance), Math.max(0, Math.floor(st.cash)));
           openAmountForm(row, {
             title: 'Погасить: ' + d.label,
             min: Math.min(500, maxCash || 500),
-            max: Math.max(500, maxCash),
+            max: Math.max(Math.min(500, maxCash), maxCash),
             // «Весь долг» гасит остаток до копейки, а не округлённую сумму:
             // иначе оставались копейки, и кредит висел ещё месяц.
             // Движок округляет сумму вниз до рубля, поэтому остаток с копейками
@@ -4687,7 +4713,7 @@
             exactLabel: 'Весь долг',
             hint: 'Каждый досрочно погашенный рубль убирает проценты, которые на него ещё начислялись бы.',
             confirm: 'Погасить',
-            disabled: maxCash < 500,
+            disabled: maxCash < need,
             disabledText: 'На счету нет свободных денег. Сначала снимите из резерва.',
             onDone: function (amount) { doTrade({ op: 'repay', amount: amount, debtId: d.id }); refreshWallet(); }
           });
@@ -4744,8 +4770,18 @@
     input.type = 'text';
     input.setAttribute('inputmode', 'numeric');
     input.setAttribute('aria-label', 'Сумма в рублях');
+    /* Ползунок ходит шагами, и его крайнее правое положение — последний
+       шаг, а не сам максимум: «до конца» оставалось несколько сотен
+       рублей, а у кредита — копейки, и он висел ещё месяц. Поэтому
+       правый край ползунка — это ровно максимум, а у долга — весь долг. */
+    var stepN = parseFloat(slider.step) || 100;
+    var topStop = min + Math.floor((max - min) / stepN) * stepN;
     function render(fromInput) {
-      if (!exact) amount = Math.max(min, Math.min(max, Math.round(parseFloat(slider.value) || min)));
+      if (!exact) {
+        var raw = parseFloat(slider.value) || min;
+        amount = raw >= topStop ? max : Math.max(min, Math.min(max, Math.round(raw)));
+        if (raw >= topStop && opt.exact != null && opt.exact >= max) amount = opt.exact;
+      }
       val.textContent = fmt(amount);
       if (!fromInput) input.value = String(Math.round(amount));
     }
@@ -5724,7 +5760,25 @@
 
     overlay.appendChild(sheet);
     var mount = document.getElementById('sheet-mount') || document.getElementById('game-root');
-    mount.appendChild(overlay);
+    var old = G.waitSheet;
+    G.waitSheet = null;
+    if (old && old.parentNode === mount) {
+      // Высота перетекает из карточки ожидания в новую — без скачка.
+      // Анимируется только min-height места под карточку: ничего не
+      // обрезается (раньше overflow:hidden на время анимации срезал
+      // низ новой карточки), а панели ниже плавно подъезжают.
+      var h0 = old.getBoundingClientRect ? old.getBoundingClientRect().height : 0;
+      old.remove();
+      mount.appendChild(overlay);
+      var h1 = overlay.getBoundingClientRect ? overlay.getBoundingClientRect().height : 0;
+      if (h0 > h1 + 1 && mount.animate && !reducedMotion()) {
+        mount.animate([{ minHeight: h0 + 'px' }, { minHeight: h1 + 'px' }],
+          { duration: 460, easing: 'cubic-bezier(.22,1,.36,1)' });
+      }
+    } else {
+      if (old && old.remove) old.remove();
+      mount.appendChild(overlay);
+    }
     requestAnimationFrame(function () {
       overlay.classList.add('in');
       revealSheet(overlay);
@@ -5739,6 +5793,99 @@
     }
   }
 
+  /*
+   *  ОЖИДАНИЕ МЕЖДУ ХОДАМИ
+   *
+   *  Раньше выбранная карточка улетала, место под ней схлопывалось, и
+   *  всё, что ниже (жизнь, кошелёк, хроника), подпрыгивало вверх, а
+   *  потом обратно — когда приходила следующая карточка. Теперь карточка
+   *  держит свою высоту: текст и варианты гаснут, а посередине видимой
+   *  её части — часы и серое «Подождите». Следующая карточка встаёт на
+   *  то же место, и высота плавно перетекает в новую.
+   */
+  function holdSheet(overlay) {
+    var sheet = overlay && overlay.children && overlay.children[0];
+    if (!sheet || !sheet.getBoundingClientRect) return;
+    var h = sheet.getBoundingClientRect().height;
+    if (h) sheet.style.height = h + 'px';
+    overlay.classList.add('waiting');
+  }
+
+  function waitSheet(overlay) {
+    var sheet = overlay && overlay.children && overlay.children[0];
+    if (!sheet) return;
+    overlay.classList.add('waiting');
+    sheet.innerHTML = '';
+    sheet.setAttribute('aria-label', 'Подождите');
+    var w = el('div', 'sheet-wait');
+    w.setAttribute('role', 'status');
+    w.appendChild(icon('clock'));
+    w.appendChild(el('span', null, 'Подождите'));
+    sheet.appendChild(w);
+    G.waitSheet = overlay;
+    // Надпись — посередине той части карточки, что видна на экране:
+    // высокая карточка иначе прятала бы её за краем.
+    function place() {
+      if (!overlay.parentNode || G.waitSheet !== overlay) { window.removeEventListener('scroll', place); return; }
+      var r = sheet.getBoundingClientRect();
+      var top = stickyTop();
+      var vt = Math.max(r.top, top), vb = Math.min(r.bottom, window.innerHeight);
+      var c = (vb > vt ? (vt + vb) / 2 : (r.top + r.bottom) / 2) - r.top;
+      w.style.top = Math.max(56, Math.min(r.height - 56, c)) + 'px';
+    }
+    feature(function () {
+      place();
+      window.addEventListener('scroll', place, { passive: true });
+    });
+  }
+
+  /** Сколько сверху занято шапкой партии и прилипшей строкой состояния. */
+  function stickyTop() {
+    return feature(function () {
+      var hud = document.querySelector('.hud');
+      var top = hud ? hud.getBoundingClientRect().bottom : 0;
+      var sp = document.getElementById('bars');
+      if (sp && sp.classList.contains('stuck')) top = sp.getBoundingClientRect().bottom;
+      return top + 12;
+    }, 12);
+  }
+
+  /*
+   *  СТРОКА СОСТОЯНИЯ ПРИЛИПАЕТ К ШАПКЕ
+   *
+   *  На телефоне свёрнутое состояние при прокрутке остаётся под шапкой:
+   *  четыре числа всегда перед глазами. Пока строка прилипла, стрелка
+   *  «развернуть» плавно уходит — разворачивать панель посреди ленты
+   *  некуда. Вернулся наверх, строка встала на своё место — стрелка
+   *  снова тут.
+   */
+  var statusStick = (function () {
+    var raf = 0, bound = false;
+    function sync() {
+      raf = 0;
+      var sp = document.getElementById('bars');
+      if (!sp || !sp.getBoundingClientRect) return;
+      var hud = document.querySelector('.hud');
+      var hb = hud ? hud.getBoundingClientRect().height : 0;
+      document.documentElement.style.setProperty('--hud-h', hb + 'px');
+      var stuck = sp.classList.contains('collapsed') && window.scrollY > 2 &&
+        sp.getBoundingClientRect().top <= hb + 12.5 &&
+        getComputedStyle(sp).position === 'sticky';
+      if (sp.classList.contains('stuck') !== stuck) sp.classList.toggle('stuck', stuck);
+    }
+    function schedule() { if (!raf) raf = requestAnimationFrame(function () { feature(sync); raf = 0; }); }
+    return function () {
+      feature(function () {
+        if (!bound) {
+          bound = true;
+          window.addEventListener('scroll', schedule, { passive: true });
+          window.addEventListener('resize', schedule);
+        }
+        schedule();
+      });
+    };
+  })();
+
   /**
    * Новая карта решения появляется в потоке страницы, а не поверх неё.
    * Чтобы игрок не искал её глазами, страница сама подъезжает к карте —
@@ -5749,6 +5896,8 @@
     var box = overlay.getBoundingClientRect();
     var hud = document.querySelector('.hud');
     var top = hud ? hud.getBoundingClientRect().height + 12 : 12;
+    var spx = document.getElementById('bars');
+    if (spx && spx.classList && spx.classList.contains('stuck')) top = stickyTop();
     if (box.top >= top && box.bottom <= window.innerHeight) return;
     var y = window.scrollY + box.top - top;
     /* На телефоне над карточкой стоит строка «Состояние». Раньше экран
@@ -5905,10 +6054,11 @@
         G.animating = true;
         MaxBridge.haptic('rigid');
         b.classList.add('picked');
-        // Карта сворачивается и уходит в ленту — решение становится частью истории
-        overlay.classList.add('commit');
+        // Карточка не исчезает: её содержимое гаснет, а на его месте
+        // появляется «Подождите». Высота та же — страница не прыгает.
+        holdSheet(overlay);
         setTimeout(function () {
-          overlay.remove();
+          waitSheet(overlay);
           G.openSheet = null;
           // Замок снимает уже commitChoice — когда следующий ход окажется
           // на экране. Иначе между уходом карточки и появлением следующей
@@ -5946,7 +6096,7 @@
       });
     } else if (G.run.finished) {
       var idle = document.getElementById('stage-idle');
-      if (idle && idle.classList) idle.classList.remove('hidden');
+      if (idle && idle.classList && !G.waitSheet) idle.classList.remove('hidden');
       var finish = G.run.gameOver ? renderGameOver : renderReport;
       scrollToMonth(G.scenario.months - 1, function () {
         setTimeout(function () { G.animating = false; finish(); }, 420);
@@ -6240,38 +6390,133 @@
     var canvas = drawResultCard(data);
     if (!canvas) { Fail.report('Не получилось нарисовать картинку итога'); return; }
     var name = 'пять-лет-спустя-' + data.score + '.png';
+    saveResultImage(canvas, name, label);
+  }
 
-    function fallback(url) {
-      var win = window.open();
-      if (win && win.document) {
-        win.document.write('<title>Итог партии</title>' +
-          '<body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center">' +
-          '<img src="' + url + '" style="max-width:100%;height:auto">');
-      } else {
-        location.href = url;
+  /*
+   *  ЧУЖАЯ ПАРТИЯ ПО ССЫЛКЕ
+   *
+   *  Сервер отдаёт только сценарий, seed и ходы — итог и весь разбор
+   *  игра собирает сама тем же движком. Поэтому подделать по ссылке
+   *  «балл 100» нельзя: показано ровно то, к чему привели эти решения.
+   *  В свою историю, таблицу и награды чужая партия не попадает.
+   */
+  function renderSharedLoading(failed) {
+    G.screen = 'shared';
+    root.innerHTML = '';
+    var w = el('div', 'screen shared-load');
+    w.appendChild(buildAppbar());
+    var box = el('div', 'menu-wrap');
+    var card = el('section', 'shared-wait');
+    card.appendChild(icon(failed ? 'alert' : 'clock'));
+    card.appendChild(el('h2', 'sw-title', failed ? 'Не получилось открыть результат' : 'Открываем результат…'));
+    card.appendChild(el('p', 'sw-text', failed
+      ? (failed === 'not_found' ? 'Ссылка устарела или партию удалили.' : 'Проверьте интернет и попробуйте ещё раз.')
+      : 'Партия пересчитывается заново — так видно каждое решение.'));
+    if (failed) {
+      var go = el('button', 'primary-btn');
+      go.appendChild(el('span', null, 'Сыграть самому'));
+      go.appendChild(icon('arrow'));
+      go.onclick = function () { MaxBridge.haptic('light'); renderMenu(); };
+      card.appendChild(go);
+    }
+    box.appendChild(card);
+    w.appendChild(box);
+    mountScreen(w);
+    if (!failed) {
+      // max.js не загрузился (нет сети) — не держим вечную загрузку
+      setTimeout(function () { if (G.screen === 'shared' && G.pendingShare) { G.pendingShare = null; renderSharedLoading('offline'); } }, 15000);
+    }
+  }
+
+  function openShared(promise) {
+    var code = G.pendingShare;
+    Promise.resolve(promise).then(function (res) {
+      if (G.pendingShare !== code || G.screen !== 'shared') return;
+      G.pendingShare = null;
+      var sc = res && res.ok && scenarioById(String(res.scenario_id || ''));
+      var acts = res && Array.isArray(res.actions) && res.actions.length <= 600 ? res.actions.filter(function (a) {
+        return a && typeof a === 'object' && !Array.isArray(a);
+      }) : null;
+      if (!sc || !acts || typeof res.seed !== 'string') { renderSharedLoading(res && res.error === 'not_found' ? 'not_found' : 'offline'); return; }
+      try {
+        renderReport({
+          scenarioId: sc.id, seed: res.seed, choices: acts, shared: true,
+          name: typeof res.name === 'string' && res.name.trim() ? res.name.trim().slice(0, 40) : 'Игрок'
+        });
+      } catch (e) {
+        Fail.report('Не получилось показать партию по ссылке', e);
+        renderSharedLoading('offline');
       }
-    }
+    }, function () { if (G.pendingShare === code) { G.pendingShare = null; renderSharedLoading('offline'); } });
+  }
 
-    if (canvas.toBlob) {
-      canvas.toBlob(function (blob) {
-        if (!blob) { fallback(canvas.toDataURL('image/png')); return; }
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        if ('download' in a) {
-          a.href = url; a.download = name;
-          document.body.appendChild(a); a.click(); document.body.removeChild(a);
-          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-        } else {
-          fallback(url);
-        }
-        if (label) {
-          label.textContent = 'Картинка сохранена';
-          setTimeout(function () { label.textContent = 'Картинкой'; }, 2200);
-        }
-      }, 'image/png');
-    } else {
-      fallback(canvas.toDataURL('image/png'));
+  /*
+   *  СОХРАНИТЬ КАРТИНКУ
+   *
+   *  В MAX скачивание файла из страницы не работает: ссылку blob: телефон
+   *  не скачивает, новую вкладку не открыть. Поэтому в MAX картинка уходит
+   *  на сервер, а скачивает её сам MAX (WebApp.downloadFile) по обычной
+   *  https-ссылке. На телефоне вне MAX — системное «Поделиться» с файлом
+   *  (оттуда «Сохранить изображение»), на компьютере — обычная загрузка.
+   *  Не вышло ничего — картинка открывается на экране: её можно сохранить
+   *  долгим нажатием.
+   */
+  function saveResultImage(canvas, name, label) {
+    function done(t) {
+      if (!label) return;
+      label.textContent = t;
+      setTimeout(function () { label.textContent = 'Картинкой'; }, 2400);
     }
+    var W = window.WebApp;
+    var url = feature(function () { return canvas.toDataURL('image/png'); }, null);
+    if (!url) { Fail.report('Не получилось нарисовать картинку итога'); return; }
+
+    if (W && typeof W.downloadFile === 'function' && window.FylShare) {
+      if (label) label.textContent = 'Готовим картинку…';
+      window.FylShare.create({ image: url }).then(function (res) {
+        if (!res || !res.image_url) throw new Error((res && res.error) || 'no_image');
+        return Promise.resolve(W.downloadFile(res.image_url, name)).then(function () { done('Картинка сохранена'); });
+      }).catch(function () { if (label) label.textContent = 'Картинкой'; showImageSheet(url); });
+      return;
+    }
+    var touch = feature(function () { return window.matchMedia('(pointer:coarse)').matches; }, false);
+    if (touch && canvas.toBlob && window.File && navigator.canShare) {
+      canvas.toBlob(function (blob) {
+        var file = blob && feature(function () { return new File([blob], name, { type: 'image/png' }); }, null);
+        if (file && navigator.canShare({ files: [file] })) {
+          navigator.share({ files: [file], title: 'Пять лет спустя' }).then(function () { done('Готово'); },
+            function (e) { if (!e || e.name !== 'AbortError') showImageSheet(url); });
+        } else download();
+      }, 'image/png');
+      return;
+    }
+    download();
+
+    function download() {
+      var a = document.createElement('a');
+      if (!('download' in a)) { showImageSheet(url); return; }
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      done('Картинка сохранена');
+    }
+  }
+
+  function showImageSheet(url) {
+    var sh = openSheet('img-sheet');
+    var c = sh.card;
+    c.appendChild(el('h3', 'cs-title', 'Картинка итога'));
+    c.appendChild(el('p', 'cs-text', 'Нажмите на картинку и удерживайте, чтобы сохранить или отправить.'));
+    var img = el('img', 'img-sheet-pic');
+    img.src = url;
+    img.alt = 'Итог партии';
+    c.appendChild(img);
+    var acts = el('div', 'cs-actions');
+    var ok = el('button', 'ghost-btn cs-no');
+    ok.appendChild(el('span', null, 'Готово'));
+    ok.onclick = function () { sh.close(); };
+    acts.appendChild(ok);
+    c.appendChild(acts);
   }
 
   /*
@@ -7235,7 +7480,8 @@
     // Возврат ведёт туда, откуда пришли: из истории — в историю, из
     // партии — в меню.
     var fromGame = !replay || replay === G.reportFresh;
-    var home = fromGame ? renderMenu : function () { renderHistory(); };
+    var shared = !!(replay && replay.shared);
+    var home = fromGame || shared ? renderMenu : function () { renderHistory(); };
     MaxBridge.backButton(true, home);
     var reopen = function () { renderReport(replay); };
     G.replay = replay || null;
@@ -7317,6 +7563,24 @@
     var startNW = G.run.history.length ? G.run.history[0].netWorth : 0;
     var level = C.levels.filter(function (l) { return l.id === G.scenario.level; })[0];
 
+    // Чужая партия: кто играл и что здесь можно посмотреть
+    if (shared) {
+      var sb = el('section', 'shared-banner');
+      var sbt = el('div', 'sb-text');
+      sbt.appendChild(el('div', 'sb-kicker', 'Результат по ссылке'));
+      sbt.appendChild(el('div', 'sb-title', 'Партия игрока «' + replay.name + '»'));
+      sbt.appendChild(el('div', 'sb-sub', 'Ниже — как менялся итог и что решалось в каждом месяце. Нажмите на график, чтобы разобрать месяц.'));
+      sb.appendChild(sbt);
+      if (!(Store.data.runs || []).length) {
+        var sbGo = el('button', 'primary-btn');
+        sbGo.appendChild(el('span', null, 'Сыграть самому'));
+        sbGo.appendChild(icon('arrow'));
+        sbGo.onclick = function () { MaxBridge.haptic('medium'); renderMenu(); };
+        sb.appendChild(sbGo);
+      }
+      wrap.appendChild(sb);
+    }
+
     var verdict = el('section', 'verdict' + (evaluation.done ? ' ok' : ' miss'));
 
     var vhead = el('div', 'verdict-head');
@@ -7331,7 +7595,7 @@
 
     var scoreRow = el('div', 'score-row');
     var big = el('div', 'score-big');
-    big.appendChild(el('div', 'score-lab', 'Ваш результат'));
+    big.appendChild(el('div', 'score-lab', shared ? 'Результат игрока' : 'Ваш результат'));
     var num = el('div', 'score-num');
     num.appendChild(el('span', null, String(score)));
     num.appendChild(el('span', 'score-max', '/ 100'));
@@ -7609,6 +7873,7 @@
       fresh.forEach(function (a) { ab.appendChild(achCard(a, true)); });
       wrap.appendChild(ab);
     }
+    if (!shared) {
     var achGo = el('button', 'ghost-btn small ach-go');
     achGo.appendChild(icon('spark'));
     achGo.appendChild(el('span', null, fresh.length ? 'Все достижения' : 'Достижения'));
@@ -7662,9 +7927,29 @@
       lead.appendChild(nline);
     }
     wrap.appendChild(lead);
+    }
 
     // Действия
     var actions = el('div', 'actions');
+    if (shared) {
+      // Чужая партия: сыграть самому — главное действие
+      var mine = el('button', 'primary-btn');
+      mine.appendChild(icon('play'));
+      var open = !levelLocked(G.scenario.level);
+      mine.appendChild(el('span', null, open ? 'Сыграть этот сценарий' : 'Сыграть самому'));
+      mine.onclick = function () { MaxBridge.haptic('medium'); if (open) startScenario(G.scenario); else renderMenu(); };
+      actions.appendChild(mine);
+      var toMenu = el('button', 'ghost-btn');
+      toMenu.appendChild(icon('layers'));
+      toMenu.appendChild(el('span', null, 'Все сценарии'));
+      toMenu.onclick = function () { MaxBridge.haptic('light'); renderMenu(); };
+      actions.appendChild(toMenu);
+      wrap.appendChild(actions);
+      w.appendChild(wrap);
+      mountScreen(w);
+      resetScroll();
+      return;
+    }
     var again = el('button', 'primary-btn');
     again.appendChild(icon('refresh'));
     again.appendChild(el('span', null, 'Пройти пять лет заново'));
@@ -7714,12 +7999,28 @@
       var text = 'Симулятор «Пять лет спустя», сценарий «' + G.scenario.title + '»: итог ' +
         fmt(nw) + ', спокойствие ' + Math.round(st.calm) + '/100. ' +
         (cf ? 'Самое дорогое решение обошлось в ' + fmt(Math.abs(cf.delta)) + '.' : '');
-      var viaMax = MaxBridge.share(text);
-      if (!viaMax) {
-        shareLabel.textContent = 'Скопировано';
-        setTimeout(function () { shareLabel.textContent = 'Поделиться'; }, 1600);
-      }
       MaxBridge.haptic('light');
+      function plain() {
+        shareLabel.textContent = 'Поделиться';
+        var viaMax = MaxBridge.share(text);
+        if (!viaMax) {
+          shareLabel.textContent = 'Скопировано';
+          setTimeout(function () { shareLabel.textContent = 'Поделиться'; }, 1600);
+        }
+      }
+      // В MAX — ссылка: друг откроет итог и разбор каждого решения
+      if (!window.FylShare) { plain(); return; }
+      shareLabel.textContent = 'Готовим ссылку…';
+      window.FylShare.create().then(function (res) {
+        if (!res || !res.ok || !res.link) { plain(); return; }
+        shareLabel.textContent = 'Поделиться';
+        MaxBridge.shareLink(text + ' Посмотри мой разбор:', res.link).then(function (how) {
+          if (how === 'copied') {
+            shareLabel.textContent = 'Ссылка скопирована';
+            setTimeout(function () { shareLabel.textContent = 'Поделиться'; }, 1800);
+          }
+        });
+      }, plain);
     };
     actions.appendChild(shareBtn);
     wrap.appendChild(actions);
@@ -8535,6 +8836,67 @@
    *  заблокированы, и кнопка тогда молча ничего не делает. Это окно —
    *  обычная разметка: шторка снизу на телефоне, карточка по центру на ПК.
    */
+  /*
+   *  НИЖНИЙ ЛИСТ: РУЧКА И СВАЙП ВНИЗ
+   *
+   *  Сверху листа — полоска-ручка. Потянул её вниз пальцем или мышью —
+   *  лист едет за ней, затемнение светлеет; отпустил ниже четверти высоты
+   *  или резким движением — лист уезжает и закрывается, иначе пружинит
+   *  обратно. Короткое нажатие на ручку тоже закрывает. Тянуть можно и за
+   *  верхний край листа, а сам список внутри при этом прокручивается
+   *  как обычно.
+   */
+  function sheetDrag(wrap, card, canClose, doClose) {
+    var grab = el('div', 'sheet-grab');
+    grab.setAttribute('role', 'button');
+    grab.setAttribute('aria-label', 'Свернуть');
+    grab.tabIndex = 0;
+    grab.appendChild(el('i'));
+    card.insertBefore ? card.insertBefore(grab, card.firstChild) : card.appendChild(grab);
+    var y0 = 0, t0 = 0, dy = 0, down = false, moved = false, pid = null;
+    function start(e) {
+      if (!canClose() || (e.button != null && e.button !== 0)) return;
+      down = true; moved = false; dy = 0; y0 = e.clientY; t0 = Date.now(); pid = e.pointerId;
+      card.style.transition = 'none';
+      if (grab.setPointerCapture) { try { grab.setPointerCapture(pid); } catch (x) { /* уже отпущено */ } }
+      card.classList.add('dragging');
+    }
+    function move(e) {
+      if (!down) return;
+      var d = e.clientY - y0;
+      if (Math.abs(d) > 3) moved = true;
+      // вверх — с сильным сопротивлением, вниз — один к одному
+      dy = d < 0 ? d * 0.15 : d;
+      card.style.transform = 'translate3d(0,' + dy + 'px,0)';
+      wrap.style.setProperty('--sheet-drag', Math.max(0, Math.min(1, dy / (card.offsetHeight || 1))).toFixed(3));
+      if (e.cancelable) e.preventDefault();
+    }
+    function end() {
+      if (!down) return;
+      down = false;
+      card.classList.remove('dragging');
+      var v = dy / Math.max(1, Date.now() - t0);          // пикселей в мс
+      var h = card.offsetHeight || 1;
+      if (!moved || dy > h * 0.25 || v > 0.6) {
+        // уезжает вниз из того места, где его отпустили
+        card.style.transition = 'transform .28s cubic-bezier(.4,0,1,1)';
+        card.style.transform = 'translate3d(0,110%,0)';
+        MaxBridge.haptic('light');
+        doClose();
+      } else {
+        card.style.transition = 'transform .45s cubic-bezier(.34,1.35,.64,1)';
+        card.style.transform = '';
+        wrap.style.removeProperty('--sheet-drag');
+      }
+    }
+    grab.addEventListener('pointerdown', start);
+    grab.addEventListener('pointermove', move);
+    grab.addEventListener('pointerup', end);
+    grab.addEventListener('pointercancel', end);
+    grab.addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === ' ') && canClose()) { e.preventDefault(); doClose(); } });
+    return grab;
+  }
+
   function openSheet(cls) {
     var wrap = el('div', 'modal-wrap cs-wrap' + (cls ? ' ' + cls : ''));
     var card = el('div', 'cs-card');
@@ -8554,6 +8916,7 @@
       }
     };
     wrap.onclick = function (e) { if (e.target === wrap && api.escapable) api.close(api.onDismiss); };
+    sheetDrag(wrap, card, function () { return api.escapable; }, function () { api.close(api.onDismiss); });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(wrap);
     lockScroll(true);
@@ -8959,7 +9322,9 @@
     });
     var gapNode = el('div', 'ct-gap');
     tip.appendChild(gapNode);
-    wrap.appendChild(tip);
+    // Плашка с числами стоит над графиком: поверх линий она закрывала
+    // ровно то, что объясняла
+    if (wrap.insertBefore) wrap.insertBefore(tip, svg); else wrap.appendChild(tip);
 
     /* Легенда переключает линии: четыре кривые сразу читаются тяжело,
        и возможность убрать лишнее — половина пользы от сравнения. */
@@ -9003,7 +9368,7 @@
       return Math.min(months - 1, Math.max(0, m));
     }
 
-    function show(m) {
+    function show(m, quiet) {
       var x = X(m);
       vline.setAttribute('x1', x.toFixed(1));
       vline.setAttribute('x2', x.toFixed(1));
@@ -9013,7 +9378,7 @@
         marks[l.key].setAttribute('cy', Y(v).toFixed(1));
         rows[l.key].textContent = fmtShort(v);
       });
-      wrap.classList.add('live');
+      if (!quiet) wrap.classList.add('live');
 
       when.textContent = 'Год ' + (Math.floor(m / 12) + 1) + ' · месяц ' + (m % 12 + 1);
       var avg = lines.filter(function (l) { return l.key === 'avg'; })[0];
@@ -9065,8 +9430,11 @@
     svg.addEventListener('pointerleave', function () {
       if (pinned != null) { show(pinned); return; }
       wrap.classList.remove('live');
+      show(months - 1, true);
     });
 
+    // Пока по графику не водили — над ним итог последнего месяца
+    feature(function () { show(months - 1, true); });
     return wrap;
   }
 
@@ -9742,6 +10110,14 @@
       var m = /[?&]WebAppStartParam=([^&]+)/.exec(location.search);
       if (m) param = decodeURIComponent(m[1]);
     }
+    // Ссылка на чужую партию: max.ru/<бот>?startapp=r_<код> или ?r=<код> в браузере
+    var share = param && /^r_([a-z0-9]{12})$/.exec(param);
+    var q = /[?&]r=([a-z0-9]{12})(?:&|$)/.exec(location.search || '');
+    if (share || q) {
+      G.pendingShare = share ? share[1] : q[1];
+      renderSharedLoading();
+      return;
+    }
     if (param && /^sc_/.test(param)) {
       var id = param.slice(3).replace(/_/g, '-');
       var sc = C.scenarios.filter(function (x) { return x.id === id; })[0];
@@ -9782,7 +10158,8 @@
     SizeGuard: SizeGuard,
     Max: MaxBridge,
     Content: C,
-    Engine: E
+    Engine: E,
+    openShared: openShared
   };
 
   DotField.start();

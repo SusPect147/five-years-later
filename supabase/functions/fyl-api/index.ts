@@ -717,6 +717,131 @@ async function syncProgress(user: MaxUser, body: any) {
 }
 
 /** «Удалить мой прогресс»: партии, рекорды, места в таблице и награды игрока. */
+/* ================================================================
+ * Ссылка на результат
+ *
+ * Игрок делится партией: сервер выдаёт короткий код, ссылка ведёт в бота
+ * https://max.ru/<бот>?startapp=r_<код>, и друг видит итог и разбор
+ * каждого решения. Что важно для безопасности:
+ *   - код — 12 случайных символов [a-z0-9] из crypto (36^12 вариантов),
+ *     перебором его не угадать, и по нему нельзя ничего вычислить;
+ *   - создать ссылку можно только на СВОЮ партию и только с подписью MAX;
+ *     партия при этом проходит ту же проверку движком, что и обычная;
+ *   - по коду отдаётся только то, что нужно для показа: сценарий, seed,
+ *     ходы, балл и имя (если игрок не скрыл его «Анонимно»). Ни id
+ *     игрока, ни id MAX наружу не уходят;
+ *   - любой ввод проверяется регуляркой до запроса к базе, а запросы
+ *     строятся клиентом Supabase — SQL из строки здесь нет;
+ *   - картинка принимается только как PNG (сигнатура файла и размеры
+ *     проверяются), не больше ~350 КБ, одна на партию, кладётся в
+ *     публичную корзину, писать в которую может только этот сервер.
+ * ================================================================ */
+
+const SHARE_RE = /^[a-z0-9]{12}$/;
+const CARD_BUCKET = 'fyl-cards';
+
+function newShareCode(): string {
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < 12) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      // 252 = 36 * 7: отбрасываем хвост, чтобы буквы выпадали равновероятно
+      if (b < 252 && out.length < 12) out += abc[b % 36];
+    }
+  }
+  return out;
+}
+
+/** Картинка итога → публичная ссылка. Всё, что не похоже на нашу PNG, отбрасывается. */
+async function storeCard(code: string, dataUrl: unknown): Promise<string | null> {
+  const PREFIX = 'data:image/png;base64,';
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith(PREFIX) || dataUrl.length > 480_000) return null;
+  let bytes: Uint8Array;
+  try {
+    const bin = atob(dataUrl.slice(PREFIX.length));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch {
+    return null;
+  }
+  const SIG = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length < 33 || SIG.some((b, i) => bytes[i] !== b)) return null;
+  // Заголовок IHDR: ширина и высота — по 4 байта начиная с 16-го
+  const dv = new DataView(bytes.buffer);
+  const w = dv.getUint32(16), h = dv.getUint32(20);
+  if (w !== 1080 || h < 600 || h > 3000) return null;
+  const { error } = await db.storage.from(CARD_BUCKET)
+    .upload(code + '.png', bytes, { contentType: 'image/png', upsert: true, cacheControl: '3600' });
+  if (error) { console.error('card upload', error.message); return null; }
+  return `${SUPABASE_URL}/storage/v1/object/public/${CARD_BUCKET}/${code}.png`;
+}
+
+async function shareRun(user: MaxUser, body: any) {
+  const player = await getPlayer(user);
+  if (player.banned) return json({ error: 'banned' }, 403);
+  const scenarioId = String(body.scenario_id ?? '').slice(0, 64);
+  const seed = String(body.seed ?? '').slice(0, 64);
+  if (!scenarioId || !seed) return json({ error: 'bad_request' }, 400);
+
+  // seed у каждой партии свой, поэтому игрок + сценарий + seed — это одна партия
+  const find = async () => {
+    const { data, error } = await db.from('runs').select('id, share_code')
+      .eq('player_id', player.id).eq('scenario_id', scenarioId).eq('seed', seed)
+      .order('created_at', { ascending: false }).limit(1);
+    if (error) throw new Error('share find: ' + error.message);
+    return data && data[0] ? data[0] : null;
+  };
+  let run = await find();
+  if (!run) {
+    // Партия ещё не дошла до сервера — проверяем её тем же путём, что и обычную
+    const res = await submitRun(user, { ...body, action: 'submit' });
+    if (!res.ok) return res;
+    run = await find();
+    if (!run) return json({ error: 'run_not_found' }, 404);
+  }
+
+  let code: string | null = run.share_code ?? null;
+  for (let i = 0; !code && i < 4; i++) {
+    const c = newShareCode();
+    const { error } = await db.from('runs').update({ share_code: c }).eq('id', run.id).is('share_code', null);
+    if (error && error.code !== '23505') throw new Error('share: ' + error.message);
+    const { data: again } = await db.from('runs').select('share_code').eq('id', run.id).maybeSingle();
+    code = again?.share_code ?? null;
+  }
+  if (!code) return json({ error: 'share_failed' }, 500);
+
+  const image_url = body.image ? await storeCard(code, body.image) : null;
+  return json({
+    ok: true,
+    code,
+    link: BOT_USERNAME ? `https://max.ru/${BOT_USERNAME}?startapp=r_${code}` : null,
+    image_url,
+  });
+}
+
+/** Публичный просмотр партии по коду: подпись не нужна, писать нечего. */
+async function sharedRun(body: any) {
+  const code = String(body.code ?? '');
+  if (!SHARE_RE.test(code)) return json({ error: 'bad_code' }, 400);
+  const { data: run, error } = await db.from('runs')
+    .select('scenario_id, seed, actions, score, grade, created_at, player_id')
+    .eq('share_code', code).maybeSingle();
+  if (error) throw new Error('shared: ' + error.message);
+  if (!run) return json({ error: 'not_found' }, 404);
+  const { data: p } = await db.from('players').select('name, anonymous, banned').eq('id', run.player_id).maybeSingle();
+  if (!p || p.banned) return json({ error: 'not_found' }, 404);
+  return json({
+    ok: true,
+    scenario_id: run.scenario_id,
+    seed: run.seed,
+    actions: run.actions,
+    score: run.score,
+    grade: run.grade,
+    at: run.created_at,
+    name: p.anonymous ? null : String(p.name ?? '').slice(0, 40),
+  });
+}
+
 async function resetProgress(user: MaxUser) {
   const player = await getPlayer(user);
   // Рекорды ссылаются на партии, поэтому удаляются первыми.
@@ -738,7 +863,8 @@ Deno.serve(async (req) => {
   let body: any;
   try {
     const text = await req.text();
-    if (text.length > 512_000) return json({ error: 'payload_too_large' }, 413);
+    // Самый крупный запрос — ссылка с картинкой итога (~250 КБ)
+    if (text.length > 900_000) return json({ error: 'payload_too_large' }, 413);
     body = JSON.parse(text || '{}');
   } catch {
     return json({ error: 'bad_json' }, 400);
@@ -749,6 +875,8 @@ Deno.serve(async (req) => {
   try {
     // Публичное чтение таблицы лидеров: подпись не нужна, писать нечего.
     if (action === 'leaderboard') return await leaderboard(body);
+    // Чужая партия по ссылке — тоже только чтение
+    if (action === 'shared') return await sharedRun(body);
 
     let user = await verifyLaunchParams(String(body.launch_params ?? ''));
     if (!user && DEV_ALLOW_UNSIGNED && body.dev_user_id) {
@@ -761,6 +889,7 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'submit') return await submitRun(user, body);
+    if (action === 'share') return await shareRun(user, body);
     if (action === 'privacy') {
       // «Анонимно»: имя и аватарка не показываются в таблице лидеров.
       const player = await getPlayer(user);
