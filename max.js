@@ -25,22 +25,48 @@
   if (!B || !B.Leaders) return;
 
   /*
-   * Подписанные параметры запуска MAX кладёт во фрагмент адреса (после #).
-   * Мост window.WebApp в разных версиях отдаёт их по-разному, поэтому берём
-   * первое, что похоже на подписанную строку: в ней обязательно есть hash=.
+   * Подписанные параметры запуска.
+   *
+   * MAX кладёт их во фрагмент адреса так: #WebAppData=<данные>&WebAppPlatform=…
+   * Сами данные при этом ЗАКОДИРОВАНЫ: внутри стоит не «hash=», а «hash%3D».
+   * Раньше игра искала незакодированное «hash=», не находила — и считала,
+   * что открыта в обычном браузере: «Игра открыта вне MAX», хотя это MAX.
+   *
+   * Теперь берём WebAppData из всех мест, где его хранит MAX (адрес,
+   * sessionStorage, первая загрузка страницы, мост WebApp), и раскодируем,
+   * пока не появятся настоящие поля «auth_date=…&hash=…». Именно в таком
+   * виде строку проверяет сервер: значения внутри остаются закодированными,
+   * как их подписал MAX.
    */
   function launchParams() {
     var W = window.WebApp;
-    var candidates = [
-      (location.hash || '').replace(/^#/, ''),
-      (location.search || '').replace(/^\?/, ''),
-      W && typeof W.initData === 'string' ? W.initData : '',
-      W && typeof W.initDataRaw === 'string' ? W.initDataRaw : '',
-      W && typeof W.launchParams === 'string' ? W.launchParams : ''
-    ];
-    for (var i = 0; i < candidates.length; i++) {
-      var c = candidates[i];
-      if (c && c.indexOf('hash=') >= 0) return c;
+    var raw = [];
+    function add(v) { if (typeof v === 'string' && v) raw.push(v); }
+    function fromHash(h) {
+      try { return new URLSearchParams(String(h || '').replace(/^#/, '')).get('WebAppData'); } catch (e) { return null; }
+    }
+    add(W && W.initData);
+    add(W && W.initDataRaw);
+    add(W && W.launchParams);
+    add(fromHash(location.hash));
+    try { add(sessionStorage.getItem('WebAppData')); } catch (e) { /* приватный режим */ }
+    try {
+      var nav = performance.getEntriesByType('navigation')[0];
+      if (nav) add(fromHash(new URL(nav.name).hash));
+    } catch (e) { /* старый браузер */ }
+    add((location.hash || '').replace(/^#/, ''));
+    add((location.search || '').replace(/^\?/, ''));
+    var signed = /(^|&)auth_date=[^&]+/;
+    var hashed = /(^|&)hash=[0-9a-fA-F]{16,}/;
+    for (var i = 0; i < raw.length; i++) {
+      var c = raw[i];
+      for (var k = 0; k < 3; k++) {
+        if (hashed.test(c) && signed.test(c) && !/(^|&)WebAppData=/.test(c)) return c;
+        var d;
+        try { d = decodeURIComponent(c); } catch (e) { break; }
+        if (d === c) break;
+        c = d;
+      }
     }
     return '';
   }

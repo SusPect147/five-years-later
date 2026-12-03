@@ -389,52 +389,175 @@
    *  Выбирается только в настройках — ради неё туда и стоит заглянуть.
    *  Само оформление — слой CSS под html[data-skin="term"].
    */
-  var TERM_FONTS = 'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap';
+  /* Секретные темы: свои шрифты, цвет строки состояния и живой фон */
+  var SKINS = {
+    term: {
+      fonts: 'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap',
+      bar: '#0a0a0a', field: 'glyphs'
+    },
+    bourse: {
+      fonts: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap',
+      bar: '#000000', field: null
+    }
+  };
   var LOOKS = [
     { id: 'light', title: 'Светлая', sub: 'Как в iOS: светлый фон, мягкие тени' },
     { id: 'dark', title: 'Тёмная', sub: 'Чёрный фон, бережёт глаза вечером' },
-    { id: 'term', title: 'Терминал', sub: 'Моно-шрифт, острые углы и живой фон из символов', secret: true }
+    { id: 'term', title: 'Терминал', sub: 'Ночной интерфейс: тонкие шрифты, линии вместо теней, живой фон', secret: true },
+    { id: 'bourse', title: 'Биржа', sub: 'Торговый терминал: янтарные цифры, живой график за экраном, вспышки цен', secret: true }
   ];
   var Look = {
     KEY: 'five-years.skin',
-    isTerm: function () {
+    skin: function () {
       var el = document.documentElement;
-      return !!(el && el.getAttribute && el.getAttribute('data-skin') === 'term');
+      var v = el && el.getAttribute ? el.getAttribute('data-skin') : null;
+      return v && SKINS[v] ? v : '';
     },
-    current: function () { return Look.isTerm() ? 'term' : Theme.current(); },
+    isTerm: function () { return Look.skin() === 'term'; },
+    current: function () { return Look.skin() || Theme.current(); },
     title: function () {
       var id = Look.current();
       return LOOKS.filter(function (l) { return l.id === id; })[0].title;
     },
-    loadFonts: function () {
-      if (document.getElementById('term-fonts') || !document.head) return;
+    loadFonts: function (id) {
+      var sk = SKINS[id];
+      if (!sk || !document.head || document.getElementById('skin-fonts-' + id)) return;
       var l = document.createElement('link');
-      l.id = 'term-fonts';
+      l.id = 'skin-fonts-' + id;
       l.rel = 'stylesheet';
-      l.href = TERM_FONTS;
+      l.href = sk.fonts;
       document.head.appendChild(l);
+    },
+    /** Включить живые эффекты выбранной темы (и выключить чужие). */
+    startEffects: function (id) {
+      var sk = SKINS[id];
+      GlyphField.stop();
+      Candles.stop();
+      if (!sk) return;
+      if (sk.field) GlyphField.start(sk.field);
+      if (id === 'bourse') Candles.start();
     },
     clearSkin: function () {
       document.documentElement.removeAttribute('data-skin');
       feature(function () { localStorage.removeItem(Look.KEY); });
-      GlyphField.stop();
+      Look.startEffects('');
     },
     set: function (id) {
-      if (id === 'term') {
+      if (SKINS[id]) {
         var html = document.documentElement;
-        html.setAttribute('data-skin', 'term');
+        html.setAttribute('data-skin', id);
         html.setAttribute('data-theme', 'dark');
-        feature(function () { localStorage.setItem(Look.KEY, 'term'); localStorage.setItem('five-years.term-seen', '1'); });
+        feature(function () { localStorage.setItem(Look.KEY, id); localStorage.setItem('five-years.term-seen', '1'); });
         var m = document.querySelector('meta[name="theme-color"]');
-        if (m) m.setAttribute('content', '#0a0a0a');
-        Look.loadFonts();
-        GlyphField.start();
+        if (m) m.setAttribute('content', SKINS[id].bar);
+        Look.loadFonts(id);
+        Look.startEffects(id);
       } else {
         Theme.apply(id);
       }
       syncThemeButtons();
+      scheduleBottomInset();
     }
   };
+
+  /*
+   *  ЖИВОЙ ГРАФИК ЗА ИНТЕРФЕЙСОМ (тема «Биржа»)
+   *
+   *  Внизу экрана, под карточками, медленно ползёт свечной график: та же
+   *  модель цен, что на бирже в игре (Engine.priceAt), своя на каждый день.
+   *  Свечи едва видны — это фон, а не информация: зелёные растут, красные
+   *  падают, поверх тянется янтарная средняя. Новая свеча приходит раз в
+   *  пару секунд, график сдвигается плавно. Вкладка в фоне или «меньше
+   *  движения» — график замирает.
+   */
+  var Candles = (function () {
+    var STEP = 16, BODY = 7;
+    var canvas = null, ctx = null, w = 0, h = 0, dpr = 1;
+    var series = [], idx = 0, offset = 0, raf = 0, last = 0, live = false, seed = '';
+
+    function price(i) { return E.priceAt('bourse-bg', seed, 'etf', i % 600); }
+    function candle(i) {
+      var o = price(i), c = price(i + 1);
+      var span = Math.abs(c - o) + o * 0.006;
+      var r = E.mulberry32(E.hashSeed(seed + '|' + i));
+      return { o: o, c: c, hi: Math.max(o, c) + span * r(), lo: Math.min(o, c) - span * r() };
+    }
+    function fill() {
+      var need = Math.ceil(w / STEP) + 3;
+      while (series.length < need) series.push(candle(idx + series.length));
+    }
+    function size() {
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      w = window.innerWidth; h = window.innerHeight;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fill();
+      draw();
+    }
+    function draw() {
+      ctx.clearRect(0, 0, w, h);
+      if (!series.length) return;
+      var lo = Infinity, hi = -Infinity;
+      series.forEach(function (k) { lo = Math.min(lo, k.lo); hi = Math.max(hi, k.hi); });
+      var top = h * 0.52, bot = h * 0.94;
+      function Y(v) { return bot - (v - lo) / Math.max(1e-9, hi - lo) * (bot - top); }
+      var ma = [];
+      for (var i = 0; i < series.length; i++) {
+        var k = series[i], x = Math.round(i * STEP - offset) + 0.5;
+        var up = k.c >= k.o;
+        ctx.strokeStyle = ctx.fillStyle = up ? 'rgba(0,210,106,.30)' : 'rgba(255,69,58,.28)';
+        ctx.beginPath(); ctx.moveTo(x + BODY / 2, Y(k.hi)); ctx.lineTo(x + BODY / 2, Y(k.lo)); ctx.stroke();
+        var y1 = Y(Math.max(k.o, k.c)), y2 = Y(Math.min(k.o, k.c));
+        ctx.fillRect(x, y1, BODY, Math.max(1, y2 - y1));
+        var sum = 0, n = 0;
+        for (var j = Math.max(0, i - 6); j <= i; j++) { sum += series[j].c; n++; }
+        ma.push([x + BODY / 2, Y(sum / n)]);
+      }
+      ctx.strokeStyle = 'rgba(255,176,0,.32)'; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ma.forEach(function (pt, i2) { if (i2) ctx.lineTo(pt[0], pt[1]); else ctx.moveTo(pt[0], pt[1]); });
+      ctx.stroke(); ctx.lineWidth = 1;
+    }
+    function frame(t) {
+      raf = 0;
+      if (!live) return;
+      var dt = last ? Math.min(100, t - last) : 16; last = t;
+      offset += dt * 0.008;               // ~8 пикселей в секунду
+      if (offset >= STEP) { offset -= STEP; series.shift(); idx++; fill(); }
+      draw();
+      if (!document.hidden) raf = requestAnimationFrame(frame);
+    }
+    function onVis() { if (live && !document.hidden && !raf && !reducedMotion()) { last = 0; raf = requestAnimationFrame(frame); } }
+    function onResize() { if (canvas && live) size(); }
+    return {
+      start: function () {
+        if (!document.body || !document.createElement || !E.priceAt) return;
+        if (!canvas) {
+          canvas = document.createElement('canvas');
+          if (!canvas.getContext) { canvas = null; return; }
+          ctx = canvas.getContext('2d');
+          if (!ctx) { canvas = null; return; }
+          canvas.id = 'candles';
+          canvas.setAttribute('aria-hidden', 'true');
+          document.body.insertBefore ? document.body.insertBefore(canvas, document.body.firstChild) : document.body.appendChild(canvas);
+          window.addEventListener('resize', onResize);
+          document.addEventListener('visibilitychange', onVis);
+          seed = 'bg-' + new Date().toISOString().slice(0, 10);
+        }
+        live = true;
+        canvas.style.display = 'block';
+        size();
+        if (!reducedMotion() && !raf && window.requestAnimationFrame) { last = 0; raf = requestAnimationFrame(frame); }
+      },
+      stop: function () {
+        live = false;
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        if (canvas) canvas.style.display = 'none';
+      }
+    };
+  })();
+
 
   /** Иконки на кнопках темы — после смены оформления из настроек. */
   function syncThemeButtons() {
@@ -484,12 +607,19 @@
       var b = el('button', 'look-opt look-' + l.id + (Look.current() === l.id ? ' on' : ''));
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', Look.current() === l.id ? 'true' : 'false');
+      // Мини-экран: шапка, карточка с заголовком, строкой текста и кнопкой.
+      // Раскладка у всех трёх одна — отличаются только цвета и форма.
       var prev = el('span', 'look-prev');
-      prev.appendChild(el('i', 'lp-bar'));
-      prev.appendChild(el('i', 'lp-line'));
-      prev.appendChild(el('i', 'lp-line short'));
-      prev.appendChild(el('i', 'lp-btn'));
-      if (l.id === 'term') prev.appendChild(el('span', 'lp-glyphs', '0 ₽ 1 % 5 + 0 1 · ₽ 0'));
+      prev.setAttribute('aria-hidden', 'true');
+      var top = el('i', 'lp-top');
+      top.appendChild(el('i', 'lp-logo'));
+      top.appendChild(el('i', 'lp-pill'));
+      prev.appendChild(top);
+      var card = el('i', 'lp-card');
+      card.appendChild(el('i', 'lp-h'));
+      card.appendChild(el('i', 'lp-t'));
+      card.appendChild(el('i', 'lp-cta'));
+      prev.appendChild(card);
       b.appendChild(prev);
       var tx = el('span', 'look-tx');
       var t = el('b', null, l.title);
@@ -544,7 +674,7 @@
    *  в фоне или «меньше движения» — фон замирает.
    */
   var GlyphField = (function () {
-    var GAP = 20, CHARS = '01₽%+·5/=$01·';
+    var GAP = 22, CHARS = '··++::01₽%5/·';
     var canvas = null, ctx = null, cells = [], cols = 0, rows = 0, w = 0, h = 0, dpr = 1;
     var timer = 0, live = false;
 
@@ -557,7 +687,7 @@
       cols = Math.ceil(w / GAP); rows = Math.ceil(h / GAP);
       cells = [];
       for (var i = 0; i < cols * rows; i++) {
-        cells.push({ ch: CHARS.charAt(Math.floor(Math.random() * CHARS.length)), a: Math.random() < 0.22 ? Math.random() * 0.1 : 0, t: 0, hot: false });
+        cells.push({ ch: CHARS.charAt(Math.floor(Math.random() * CHARS.length)), a: Math.random() < 0.16 ? 0.02 + Math.random() * 0.07 : 0, t: 0, hot: false });
       }
       ctx.font = '11px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -569,26 +699,25 @@
       var c = cells[k], x = (k % cols) * GAP, y = Math.floor(k / cols) * GAP;
       ctx.clearRect(x, y, GAP, GAP);
       if (c.a <= 0.004) return;
-      // Ближе к низу экрана символы гуще — как свечение снизу
-      var fade = 0.55 + 0.45 * (y / Math.max(1, h));
-      ctx.fillStyle = c.hot ? 'rgba(232,128,74,' + Math.min(0.8, c.a * 5) + ')' : 'rgba(245,245,245,' + (c.a * fade) + ')';
+      // Гаснет к низу экрана сама маска (CSS), здесь — только цвет
+      ctx.fillStyle = c.hot ? 'rgba(232,128,74,' + Math.min(0.55, c.a * 4) + ')' : 'rgba(250,250,250,' + c.a + ')';
       ctx.fillText(c.ch, x + GAP / 2, y + GAP / 2);
     }
 
     function step() {
       if (!live) return;
-      var n = Math.max(6, Math.round(cells.length * 0.018));
+      var n = Math.max(4, Math.round(cells.length * 0.012));
       for (var i = 0; i < n; i++) {
         var k = Math.floor(Math.random() * cells.length), c = cells[k];
         if (c.a > 0.01 && Math.random() < 0.6) { c.a = 0; c.hot = false; }
         else {
           c.ch = CHARS.charAt(Math.floor(Math.random() * CHARS.length));
-          c.hot = Math.random() < 0.06;
-          c.a = c.hot ? 0.14 : 0.03 + Math.random() * 0.09;
+          c.hot = Math.random() < 0.035;
+          c.a = c.hot ? 0.13 : 0.02 + Math.random() * 0.07;
         }
         paint(k);
       }
-      timer = setTimeout(step, 120);
+      timer = setTimeout(step, 140);
     }
 
     function onResize() { if (canvas && live) size(); }
@@ -626,6 +755,38 @@
         if (canvas) canvas.style.display = 'none';
       }
     };
+  })();
+
+  /*
+   *  Рамка под курсором (только «Терминал» и только мышь): карточка, над
+   *  которой курсор, получает координаты --mx/--my, и CSS рисует по её
+   *  рамке светлое пятно ровно под указателем.
+   */
+  var EDGE_SEL = '.scenario-card,.hero,.hero-progress,.level-picker,.progress-overview,.resume-card,.pr-card,.pr-list,.rf-box,' +
+    '.about-block,.lib-card,.ach,.hist-row,.look-opt,.leaders,.lead-privacy,.status-panel,.wallet-panel,.portfolio-panel,' +
+    '.life-panel,.chronicle,.sheet,.verdict,.fstat,.kpi,.chart,.flows,.counterfactual,.concept,.review-item,.advice-item';
+  (function edgeLight() {
+    if (!document.addEventListener || !window.matchMedia) return;
+    var fine = feature(function () { return window.matchMedia('(hover:hover) and (pointer:fine)').matches; }, false);
+    if (!fine) return;
+    var cur = null;
+    function clear() {
+      if (!cur) return;
+      cur.classList.remove('tx-edge');
+      cur.style.removeProperty('--mx');
+      cur.style.removeProperty('--my');
+      cur = null;
+    }
+    document.addEventListener('pointermove', function (e) {
+      if (!Look.isTerm()) { clear(); return; }
+      var t = e.target && e.target.closest ? e.target.closest(EDGE_SEL) : null;
+      if (t !== cur) { clear(); cur = t; if (cur) cur.classList.add('tx-edge'); }
+      if (!cur) return;
+      var r = cur.getBoundingClientRect();
+      cur.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+      cur.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    }, { passive: true });
+    document.addEventListener('pointerleave', clear);
   })();
 
   /** Кнопка переключения темы: солнце в тёмной теме, месяц в светлой. */
@@ -757,6 +918,64 @@
     hide: function () { if (TabBar.el) TabBar.el.classList.add('tb-hidden'); }
   };
 
+  /*
+   *  НИЖНИЙ ОТСТУП ПОД ПЛАШКАМИ
+   *
+   *  Снизу экран могут закрывать закреплённые плашки: «Выбран сценарий» и
+   *  нижняя панель разделов. Их высота зависит от телефона, шрифта и темы,
+   *  поэтому отступ не угадываем, а меряем: берём всё, что прибито к низу
+   *  экрана, и даём странице ровно столько места, чтобы последняя строка
+   *  («Это обучающая модель…») прокручивалась выше плашек.
+   */
+  var BOTTOM_OVERLAYS = '.menu-cta,.tabbar:not(.tb-hidden)';
+  function syncBottomInset() {
+    if (!document.querySelectorAll || !window.getComputedStyle) return;
+    var vh = window.innerHeight || 0, inset = 0;
+    [].forEach.call(document.querySelectorAll(BOTTOM_OVERLAYS), function (o) {
+      var cs = getComputedStyle(o);
+      if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') return;
+      var r = o.getBoundingClientRect();
+      // Прибито к нижней половине экрана — значит, закрывает низ страницы
+      if (r.height < 1 || r.top < vh * 0.5) return;
+      inset = Math.max(inset, vh - r.top);
+    });
+    var v = Math.ceil(inset) + 'px';
+    var html = document.documentElement;
+    if (html.style.getPropertyValue('--bottom-inset') !== v) html.style.setProperty('--bottom-inset', v);
+    html.classList.toggle('has-inset', inset > 0);
+  }
+  var insetTimer = 0;
+  function scheduleBottomInset() {
+    if (window.requestAnimationFrame) requestAnimationFrame(syncBottomInset);
+    clearTimeout(insetTimer);
+    // ещё раз — когда нижняя панель доедет до места после анимации
+    insetTimer = setTimeout(syncBottomInset, 520);
+  }
+  if (window.addEventListener) window.addEventListener('resize', scheduleBottomInset);
+  feature(function () { document.fonts.ready.then(scheduleBottomInset); });
+
+  /**
+   * Плавная смена высоты блока, когда меняется его раскладка.
+   * Меряем высоту до и после, а переход рисуем сами: так анимируется
+   * даже переход «строка ↔ сетка», который CSS сам не умеет. Содержимое
+   * при этом мягко проявляется, а блоки ниже едут вместе с краем.
+   */
+  function animateHeight(box, change) {
+    if (reducedMotion() || !box || !box.animate || !box.getBoundingClientRect) { change(); return; }
+    var h0 = box.getBoundingClientRect().height;
+    change();
+    var h1 = box.getBoundingClientRect().height;
+    if (Math.abs(h1 - h0) < 1) return;
+    box.style.overflow = 'hidden';
+    var a = box.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }],
+      { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' });
+    [].forEach.call(box.children, function (c, i) {
+      if (c.animate) c.animate([{ opacity: 0.25, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 360, delay: i ? 60 : 0, easing: 'ease-out', fill: 'backwards' });
+    });
+    a.onfinish = a.oncancel = function () { box.style.overflow = ''; };
+  }
+
   /** Экран раздела с нижней панелью. Сама панель живёт отдельно — см. TabBar. */
   function addTabbar(screenEl, active) {
     screenEl.classList.add('has-tabbar');
@@ -790,6 +1009,7 @@
     root.appendChild(w);
     var tab = w.getAttribute ? w.getAttribute('data-tab') : null;
     if (isTab && tab) TabBar.show(tab); else TabBar.hide();
+    scheduleBottomInset();
   }
 
   /** Скопировать текст: сначала современным способом, потом старым. */
@@ -2477,6 +2697,9 @@
     // в документ, — отсюда отложенная раскладка.
     if (window.requestAnimationFrame) requestAnimationFrame(layoutLabels);
     else setTimeout(layoutLabels, 0);
+    // Шрифт мог догрузиться позже: подписи стали шире, и последняя
+    // («Соревнование») вылезала за край карточки. Пересчитываем.
+    feature(function () { document.fonts.ready.then(function () { if (box.isConnected !== false) layoutLabels(); }); });
     return box;
   }
 
@@ -2792,6 +3015,7 @@
     if (dice) dice.classList.toggle('rolling', !!busy);
     var name = document.getElementById('cta-name');
     if (name && busy) name.textContent = 'бросаем кубик…';
+    if (name && name.classList) name.classList.toggle('busy', !!busy);
   }
 
   /* Виды событий: подпись над заголовком карточки решения. */
@@ -3493,7 +3717,7 @@
       spHead.setAttribute('aria-expanded', Store.data.statusOpen ? 'true' : 'false');
       spHead.onclick = function () {
         var open = stats.classList.contains('collapsed');
-        stats.classList.toggle('collapsed', !open);
+        animateHeight(stats, function () { stats.classList.toggle('collapsed', !open); });
         spHead.setAttribute('aria-expanded', open ? 'true' : 'false');
         var t = spMore.querySelector('.sp-more-t');
         if (t) t.textContent = open ? 'Свернуть' : 'Подробнее';
@@ -3630,8 +3854,15 @@
     var mn = document.getElementById('hud-monthname');
     if (!cash) return;
 
+    var prevCash = cash._v;
     cash.textContent = fmt(st.cash);
     cash.className = 'hud-cash' + (st.cash < 0 ? ' neg' : '');
+    cash._v = st.cash;
+    // Деньги изменились: в «Бирже» сумма вспыхивает, как котировка
+    if (prevCash != null && Math.round(prevCash) !== Math.round(st.cash) && Look.skin()) {
+      var up = st.cash > prevCash;
+      cash.classList.add(up ? 'tick-up' : 'tick-down');
+    }
 
     var parts = [];
     parts.push('зарплата ' + fmtShort(st.income) + '/мес');
@@ -5520,6 +5751,18 @@
     var top = hud ? hud.getBoundingClientRect().height + 12 : 12;
     if (box.top >= top && box.bottom <= window.innerHeight) return;
     var y = window.scrollY + box.top - top;
+    /* На телефоне над карточкой стоит строка «Состояние». Раньше экран
+       подтягивал к шапке саму карточку, и строка уезжала под шапку —
+       выглядело так, будто карточка залезла под верхнюю панель. Если
+       строка рядом, поднимаем экран только до неё: видно и состояние,
+       и начало события. */
+    var sp = document.getElementById('bars');
+    if (sp && sp.getBoundingClientRect) {
+      var sr = sp.getBoundingClientRect();
+      if (sr.height && sr.top < box.top && box.top - sr.top < window.innerHeight * 0.4) {
+        y = window.scrollY + sr.top - top;
+      }
+    }
     window.scrollTo({ top: Math.max(0, y), behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
@@ -8362,9 +8605,16 @@
     var c = sh.card;
 
     var ic = el('div', 'cs-icon del-bin');
-    ic.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path class="bin-lid" d="M12 13h24M20 13V9.5h8V13"/>' +
-      '<path class="bin-body" d="M14.5 13l1.8 25a3 3 0 0 0 3 2.8h9.4a3 3 0 0 0 3-2.8l1.8-25"/>' +
-      '<path class="bin-lines" d="M21 19.5v14M27 19.5v14"/><path class="bin-check" d="M16 25.5l6 6 11-12"/></svg>';
+    /* Кольцо вокруг — прогресс удержания. Корзина: крышка на шарнире
+       справа открывается вместе с прогрессом, корпус и полосы — отдельно,
+       чтобы в конце корзина могла «проглотить» и смениться галочкой. */
+    ic.innerHTML = '<svg class="bin-ring" viewBox="0 0 72 72" aria-hidden="true"><circle class="br-bg" cx="36" cy="36" r="34"/>' +
+      '<circle class="br-fg" cx="36" cy="36" r="34"/></svg>' +
+      '<svg class="bin-svg" viewBox="0 0 48 48" aria-hidden="true"><g class="bin-g">' +
+      '<path class="bin-lid" d="M12 13h24M20 13V9.5h8V13"/>' +
+      '<g class="bin-can"><path class="bin-body" d="M14.5 13l1.8 25a3 3 0 0 0 3 2.8h9.4a3 3 0 0 0 3-2.8l1.8-25"/>' +
+      '<path class="bin-lines" d="M21 19.5v14M27 19.5v14"/></g></g>' +
+      '<path class="bin-check" d="M15.5 25l6.5 6.5 11-12"/></svg>';
     c.appendChild(ic);
     c.appendChild(el('div', 'cs-kicker', 'необратимо'));
     var title = el('h3', 'cs-title', 'Удалить весь прогресс?');
@@ -8424,6 +8674,8 @@
     function frame() {
       var p = Math.min(1, (Date.now() - t0) / HOLD_MS);
       fill.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+      c.style.setProperty('--p', p.toFixed(4));
+      c.classList.toggle('ready', p > 0.82);
       var tick = Math.floor(p * 8);
       if (tick > lastTick) { lastTick = tick; MaxBridge.haptic(tick > 6 ? 'medium' : 'soft'); }
       if (p >= 1) { raf = 0; commit(); return; }
@@ -8433,6 +8685,7 @@
       if (done || busy) return;
       if (e && e.preventDefault) e.preventDefault();
       t0 = Date.now(); lastTick = 0;
+      c.classList.add('holding');
       hold.classList.add('holding');
       hold.classList.remove('release');
       holdLab.textContent = 'Держите…';
@@ -8445,6 +8698,9 @@
       hold.classList.remove('holding');
       hold.classList.add('release');
       fill.style.transform = '';
+      // Отпустили раньше — крышка мягко закрывается, кольцо отматывается
+      c.classList.remove('holding', 'ready');
+      c.style.setProperty('--p', '0');
       holdLab.textContent = 'Удерживайте, чтобы удалить';
     }
     hold.addEventListener('pointerdown', start);
@@ -8465,19 +8721,25 @@
       sh.escapable = false;
       hold.classList.remove('holding');
       hold.classList.add('busy');
+      // Крышка захлопывается, корзина «глотает»; кольцо остаётся полным
+      c.classList.remove('holding', 'ready');
+      c.classList.add('slam');
       holdLab.textContent = online ? 'Удаляем на сервере…' : 'Удаляем…';
       MaxBridge.hapticNotify('warning');
       var job = online ? window.FylProfile.reset() : Promise.resolve({ ok: true });
       job.then(function (res) {
         if (!res || !res.ok) throw new Error(res && res.error ? res.error : 'нет ответа');
         wipeLocal();
-        finale();
+        // Даём корзине «проглотить» — и только потом галочка
+        setTimeout(finale, reducedMotion() ? 0 : 420);
       }).catch(function () {
         // Сервер не ответил — локально ничего не трогаем: иначе прогресс
         // вернулся бы с сервера при следующем запуске, и удаление
         // оказалось бы обманом.
         busy = false; sh.escapable = true; t0 = 0;
         hold.classList.remove('busy');
+        c.classList.remove('slam');
+        c.style.setProperty('--p', '0');
         fill.style.transform = '';
         holdLab.textContent = 'Удерживайте, чтобы удалить';
         err.textContent = 'Нет связи с сервером — ничего не удалено. Проверьте интернет и попробуйте ещё раз.';
@@ -8488,6 +8750,10 @@
 
     function finale() {
       done = true;
+      // Высоту текста держим прежней: короткая фраза «Можно начинать с
+      // чистого листа» иначе укоротила бы окно, и корзина съехала бы вниз.
+      if (text.offsetHeight) text.style.minHeight = text.offsetHeight + 'px';
+      if (title.offsetHeight) title.style.minHeight = title.offsetHeight + 'px';
       c.classList.add('wiped');
       title.textContent = 'Прогресс удалён';
       text.textContent = 'Можно начинать с чистого листа.';
@@ -9520,5 +9786,10 @@
   };
 
   DotField.start();
-  if (Look.isTerm()) { Look.loadFonts(); GlyphField.start(); }
+  // Сохранённое оформление, которого больше нет («Пиксели», «Новый год»), → тёмная тема
+  feature(function () {
+    var saved = localStorage.getItem(Look.KEY);
+    if (saved && !SKINS[saved]) { localStorage.removeItem(Look.KEY); Theme.apply('dark'); }
+  });
+  if (Look.skin()) { Look.loadFonts(Look.skin()); Look.startEffects(Look.skin()); }
 })();
