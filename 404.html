@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Страница ничего не загружает с серверов игры и никуда не отправляет данные:
+     connect-src не разрешён, формы и внешние скрипты запрещены. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark" id="meta-scheme">
+<meta name="theme-color" content="#F5F5F7">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='%23F5B72E'/><circle cx='256' cy='256' r='214' fill='none' stroke='%232A2012' stroke-width='7' opacity='.22'/><g fill='none' stroke='%232A2012' stroke-width='33' stroke-linecap='round' stroke-linejoin='round'><path d='M 178.8 179.4 L 282.1 179.4'/><path d='M 178.8 179.4 L 178.8 264.7'/><path d='M 178.8 261.4 C 264.1 246.7 301.8 281.1 298.5 318.8 C 295.2 356.6 260.8 381.2 221.4 381.2 C 193.6 381.2 175.5 369.7 164 353.3'/><path d='M 318 222 L 392 130'/><path d='M 352 130 L 394 130 L 394 172'/></g></svg>">
+<title>Страница не найдена — Пять лет спустя</title>
+<script>
+/* Та же тема, что выбрана в игре: до первого кадра, чтобы не мигало. */
+(function () {
+  var t = null, dark = false;
+  try { t = localStorage.getItem('five-years.theme'); } catch (e) {}
+  try { dark = window.matchMedia('(prefers-color-scheme:dark)').matches; } catch (e) {}
+  try { if (localStorage.getItem('five-years.skin')) t = 'dark'; } catch (e) {}
+  if (t !== 'dark' && t !== 'light') t = dark ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  try {
+    document.getElementById('meta-scheme').setAttribute('content', t === 'dark' ? 'dark' : 'only light');
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', t === 'dark' ? '#000000' : '#F5F5F7');
+  } catch (e) {}
+})();
+</script>
+<style>
+:root{
+  --font:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",Inter,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --bg:#f5f5f7;--s-1:#fff;--s-2:#fbfbfd;--s-3:#f0f0f3;--line:rgba(0,0,0,.08);--line-2:rgba(0,0,0,.14);
+  --txt:#1d1d1f;--txt-2:#424245;--txt-3:#6e6e73;--txt-4:#a1a1a6;
+  --acc:#0071e3;--acc-soft:rgba(0,113,227,.10);--pos:#248a3d;--pos-soft:rgba(36,138,61,.10);--neg:#e3342a;--neg-soft:rgba(227,52,42,.09);
+  --gold:#ffcc00;--coin-ink:#2B1E0E;--warn:#c25e00;
+  --sh:0 1px 2px rgba(0,0,0,.04),0 8px 28px rgba(0,0,0,.07);--glass:rgba(245,245,247,.72);
+  --lens:rgba(255,255,255,.55);--rim:rgba(255,255,255,.9);
+}
+html[data-theme="dark"]{
+  --bg:#000;--s-1:#17171a;--s-2:#1c1c1f;--s-3:#232327;--line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.14);
+  --txt:#f5f5f7;--txt-2:#d2d2d7;--txt-3:#98989d;--txt-4:#6e6e73;
+  --acc:#2997ff;--acc-soft:rgba(41,151,255,.14);--pos:#30d158;--pos-soft:rgba(48,209,88,.12);--neg:#ff5a4e;--neg-soft:rgba(255,90,78,.12);
+  --gold:#ffd60a;--warn:#ffc21a;
+  --sh:0 1px 0 rgba(255,255,255,.04) inset,0 10px 40px rgba(0,0,0,.5);--glass:rgba(10,10,12,.72);
+  --lens:rgba(40,40,46,.5);--rim:rgba(255,255,255,.18);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--font);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+
+/* ---------- шапка игры ---------- */
+.bar{display:flex;align-items:center;height:64px;padding:0 max(20px,calc((100% - 1040px)/2));border-bottom:1px solid var(--line);position:relative}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:-3px;height:3px;background:var(--gold)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px;border:0;background:none;padding:4px 10px 4px 4px;border-radius:99px}
+.brand:hover{background:var(--s-3)}
+.brand small{display:block;font-size:11px;font-weight:500;color:var(--txt-4);text-align:left}
+.coin{width:32px;height:32px;flex:none}
+
+.main{min-height:calc(100dvh - 110px);display:flex;justify-content:center;align-items:flex-start;padding:clamp(24px,7vh,72px) 16px 48px}
+.col{width:min(580px,100%)}
+
+/* ---------- шкала месяцев ---------- */
+.hud{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:20px;background:var(--s-1);box-shadow:inset 0 0 0 1px var(--line)}
+.hud-m{font-size:13px;font-weight:700;color:var(--txt-3);white-space:nowrap}
+.hud-m b{display:inline-block;font-size:20px;color:var(--neg);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.hud-m b.tick{animation:tick .5s cubic-bezier(.34,1.56,.64,1)}
+@keyframes tick{0%{transform:translateY(8px);opacity:0}100%{transform:none;opacity:1}}
+.hud-track{flex:1;height:8px;border-radius:9px;background:var(--s-3);position:relative;overflow:hidden}
+.hud-track i{position:absolute;inset:0 auto 0 0;width:100%;border-radius:9px;background:linear-gradient(90deg,var(--pos) 0 82%,var(--neg) 82%);animation:over 1.6s cubic-bezier(.22,1,.36,1) both}
+@keyframes over{from{width:0}}
+.hud-chip{display:inline-flex;align-items:center;height:26px;padding:0 9px;border-radius:99px;background:var(--neg-soft);color:var(--neg);font-size:12px;font-weight:700;white-space:nowrap}
+
+/* ---------- карточка: событие ↔ разбор ---------- */
+.card{background:var(--s-1);border-radius:28px;box-shadow:var(--sh),inset 0 0 0 1px var(--line)}
+.stage{position:relative;margin-top:14px;transition:height .5s cubic-bezier(.22,1,.36,1)}
+.step{padding:26px}
+.step[hidden]{display:none}
+.step.in{animation:stepIn .5s cubic-bezier(.22,1,.36,1) both}
+.step.out{animation:stepOut .22s ease-in both}
+@keyframes stepIn{from{opacity:0;transform:translateY(12px) scale(.985)}}
+@keyframes stepOut{to{opacity:0;transform:translateY(-8px) scale(.985)}}
+.kick{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.kick span{width:8px;height:8px;border-radius:50%;background:currentColor}
+.kick.ev{color:var(--warn)} .kick.ev span{animation:blink 1.4s infinite}
+.kick.rv{color:var(--txt-3)}
+@keyframes blink{50%{opacity:.25}}
+h1{margin:10px 0 0;font-size:clamp(28px,6vw,40px);line-height:1.06;letter-spacing:-.03em;font-weight:800;text-wrap:balance}
+.lead{margin:10px 0 0;font-size:16px;line-height:1.5;color:var(--txt-2);text-wrap:pretty}
+.choices{display:grid;gap:8px;margin-top:20px}
+.choice{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;border-radius:18px;border:0;background:var(--s-3);text-align:left;
+  transition:transform .2s cubic-bezier(.34,1.56,.64,1),background .2s,box-shadow .2s}
+.choice:hover{transform:translateY(-2px);background:var(--s-2);box-shadow:inset 0 0 0 1px var(--line-2)}
+.choice:active{transform:scale(.985)}
+.choice.prime{background:var(--acc-soft);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--acc) 45%,transparent)}
+.choice.prime .k{background:var(--acc);color:#fff;box-shadow:none}
+.choice.picked{box-shadow:inset 0 0 0 2px var(--acc)}
+.k{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:var(--s-1);font-size:13px;font-weight:800;color:var(--txt-3);box-shadow:inset 0 0 0 1px var(--line)}
+.t{flex:1;font-size:15.5px;font-weight:650}
+.t small{display:block;margin-top:2px;font-size:13px;font-weight:500;color:var(--txt-3)}
+.fx{flex:none;font-size:12px;font-weight:700;padding:4px 9px;border-radius:99px;white-space:nowrap}
+.fx.p{background:var(--pos-soft);color:var(--pos)}.fx.n{background:var(--neg-soft);color:var(--neg)}.fx.q{background:var(--acc-soft);color:var(--acc)}
+.keys{margin-top:14px;font-size:12px;color:var(--txt-4);text-align:center}
+
+/* разбор */
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.side{position:relative;overflow:hidden;padding:16px;border-radius:20px;background:var(--s-3)}
+.side .lab{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.side.bad .lab{color:var(--neg)} .side.good .lab{color:var(--pos)}
+.side h3{margin:6px 0 0;font-size:16px;letter-spacing:-.01em}
+.side.good{background:color-mix(in srgb,var(--pos) 8%,var(--s-3));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--pos) 55%,transparent)}
+.mini{height:56px;margin-top:10px}
+.mini svg{width:100%;height:100%;overflow:visible}
+.ln{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:var(--len);stroke-dashoffset:var(--len)}
+.in .ln{animation:draw 1.2s .25s cubic-bezier(.6,0,.3,1) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.bad .ln{stroke:var(--neg)} .good .ln{stroke:var(--pos)}
+.figs{display:flex;gap:14px;margin-top:8px}
+.figs b{display:block;font-size:20px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.figs span{font-size:11.5px;color:var(--txt-3);font-weight:600}
+.bad .figs b{color:var(--neg)} .good .figs b{color:var(--pos)}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:50px;padding:0 22px;border-radius:99px;border:0;font-size:16px;font-weight:650;transition:transform .15s,filter .2s,background .2s}
+.btn:active{transform:scale(.97)}
+.btn svg{width:18px;height:18px}
+.btn-p{flex:1;background:var(--acc);color:#fff;box-shadow:0 8px 24px -8px var(--acc)}
+.btn-p:hover{filter:brightness(1.08)}
+.btn-g{background:var(--s-3);color:var(--txt)}
+.btn-g:hover{background:var(--line-2)}
+
+/* ---------- награда: карточка знаний ---------- */
+.rewards{display:grid}
+.reward{position:relative;display:flex;align-items:center;gap:16px;width:100%;max-height:0;margin-top:0;padding:14px 16px 14px 14px;border-radius:26px;overflow:hidden;
+  background:var(--lens);backdrop-filter:blur(22px) saturate(190%);-webkit-backdrop-filter:blur(22px) saturate(190%);
+  box-shadow:inset 0 1px 0 var(--rim),inset 0 0 0 .5px var(--line-2),0 18px 50px rgba(0,0,0,.16);
+  opacity:0;transform:translateY(16px) scale(.97);visibility:hidden;
+  transition:max-height .6s cubic-bezier(.22,1,.36,1),margin .6s cubic-bezier(.22,1,.36,1),opacity .3s,transform .7s cubic-bezier(.3,1.35,.45,1),visibility 0s .6s}
+.reward.on{max-height:280px;margin-top:14px;opacity:1;transform:none;visibility:visible;transition-delay:0s}
+.reward.shown{overflow:visible}
+
+/* карточка: рубашкой вверх, забирается нажатием */
+.kc{position:relative;flex:none;width:84px;height:112px;perspective:800px;cursor:pointer;border:0;padding:0;background:none;border-radius:16px;-webkit-tap-highlight-color:transparent}
+.kc:focus-visible{outline:2px solid var(--acc);outline-offset:4px}
+.reward.got .kc{cursor:default}
+.kc-in{display:block;position:relative;width:100%;height:100%;transform-style:preserve-3d;transition:transform .9s cubic-bezier(.3,1.2,.45,1)}
+.reward.on:not(.got) .kc-in{animation:float 3.2s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-3px)}}
+@media (hover:hover){.reward.on:not(.got) .kc:hover .kc-in{animation-play-state:paused;transform:translateY(-3px) scale(1.035)}}
+.reward.on:not(.got) .kc::before{content:"";position:absolute;inset:-4px;border-radius:20px;border:1.5px solid var(--acc);opacity:0;pointer-events:none;
+  animation:halo 2.6s 1s cubic-bezier(.22,1,.36,1) infinite}
+@keyframes halo{0%{opacity:.75;transform:scale(.98)}70%,100%{opacity:0;transform:scale(1.1)}}
+.reward.got .kc-in{transform:rotateY(180deg)}
+.reward.got .kc{animation:pop .6s cubic-bezier(.3,1.4,.5,1)}
+@keyframes pop{30%{transform:scale(.94)}65%{transform:scale(1.05)}}
+.kc-f{position:absolute;inset:0;border-radius:16px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;
+  display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:11px 6px 10px}
+.kc-f small{font-size:7px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--txt-4);white-space:nowrap}
+/* рубашка */
+.kc-cover{background:linear-gradient(165deg,var(--s-2),var(--s-3));box-shadow:inset 0 0 0 1px var(--line-2),inset 0 1px 0 var(--rim),0 8px 22px rgba(0,0,0,.14)}
+.kc-cover::before{content:"";position:absolute;inset:6px;border-radius:11px;border:1px solid var(--line-2)}
+html[data-theme="dark"] .kc-cover{background:linear-gradient(165deg,#2c2c31,#1d1d21)}
+html[data-theme="dark"] .kc-face{background:linear-gradient(180deg,#26262b,#1c1c20)}
+.kc-cover::after{content:"";position:absolute;top:-30%;bottom:-30%;left:-70%;width:45%;background:linear-gradient(90deg,transparent,var(--rim),transparent);opacity:.55;transform:rotate(16deg);
+  animation:shine 3.6s 1.4s ease-in-out infinite}
+@keyframes shine{0%{left:-70%}40%,100%{left:140%}}
+.kc-q{font-size:34px;font-weight:300;line-height:1;color:var(--txt-2)}
+/* лицо */
+.kc-face{transform:rotateY(180deg);background:var(--s-1);box-shadow:inset 0 0 0 1px var(--line-2),0 8px 22px rgba(0,0,0,.14)}
+.kc-face::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--gold)}
+.kc-num{font-size:25px;font-weight:700;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--txt)}
+.kc-num.long{font-size:21px}
+.kc-ok{position:absolute;right:-7px;top:-7px;z-index:3;width:22px;height:22px;border-radius:50%;background:var(--pos);color:#fff;display:grid;place-items:center;
+  box-shadow:0 0 0 3px var(--s-1);transform:scale(0);transition:transform .45s .75s cubic-bezier(.3,1.6,.5,1)}
+.kc-ok svg{width:12px;height:12px}
+.reward.got .kc-ok{transform:none}
+/* вспышка при получении: тонкое кольцо и несколько точек */
+.kc-ring{position:absolute;inset:-2px;border-radius:18px;border:1.5px solid var(--acc);pointer-events:none;z-index:2;animation:ringOut .8s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes ringOut{0%{opacity:.9;transform:scale(.96)}100%{opacity:0;transform:scale(1.4)}}
+.spark{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:var(--acc);pointer-events:none;z-index:2;
+  animation:spark .9s cubic-bezier(.15,.8,.3,1) forwards}
+.spark.g{background:var(--gold)}
+@keyframes spark{0%{transform:rotate(var(--a)) translateX(14px) scale(1);opacity:1}100%{transform:rotate(var(--a)) translateX(var(--r)) scale(.3);opacity:0}}
+.plus{position:absolute;left:50%;top:-6px;z-index:4;padding:4px 9px;border-radius:99px;background:var(--txt);color:var(--bg);font-size:11.5px;font-weight:700;white-space:nowrap;pointer-events:none;
+  animation:plus 1.4s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes plus{0%{transform:translate(-50%,6px) scale(.7);opacity:0}22%{transform:translate(-50%,-14px) scale(1);opacity:1}75%{opacity:1}100%{transform:translate(-50%,-28px);opacity:0}}
+.rw-tx{flex:1;min-width:0;padding-right:24px;transition:opacity .22s,transform .22s}
+.rw-tx.swap{opacity:0;transform:translateY(6px)}
+.rw-k{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.reward.got .rw-k{color:var(--pos)}
+.rw-t{margin-top:4px;font-size:16px;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+.rw-p{margin-top:4px;font-size:13px;line-height:1.45;color:var(--txt-2);text-wrap:pretty}
+.rw-x{position:absolute;right:10px;top:10px;width:26px;height:26px;border-radius:50%;border:0;background:var(--s-3);display:grid;place-items:center;color:var(--txt-3)}
+.rw-x svg{width:12px;height:12px}
+
+a.choice,a.btn,a.brand{text-decoration:none;color:inherit}
+a.btn-p{color:#fff}
+.coin{border-radius:9px}
+
+@media (max-width:520px){
+  .step{padding:20px}
+  .cmp{gap:8px}
+  .side{padding:12px;border-radius:16px}
+  .side .lab{font-size:10px;letter-spacing:.06em}
+  .side h3{font-size:14.5px}
+  .mini{height:40px}
+  .figs{gap:10px}
+  .figs b{font-size:17px}
+  .figs span{font-size:10.5px}
+  .reward{gap:12px;padding:12px 12px 12px 12px}
+  .kc{width:64px;height:86px}
+  .kc-f{padding:9px 4px 8px}
+  .kc-f small{font-size:6px;letter-spacing:.06em}
+  .kc-q{font-size:26px}
+  .kc-num{font-size:19px}
+  .kc-num.long{font-size:16px}
+  .kc-ok{width:19px;height:19px;right:-6px;top:-6px}
+  .rw-t{font-size:15px}
+  .rw-p{font-size:12px}
+  .hud-chip{display:none}
+  .fx{display:none}
+  .keys{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation-duration:1ms !important;animation-delay:0s !important;transition-duration:1ms !important}}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <a class="brand" data-home href="/five-years-later/"><svg class="coin" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#F5B72E"/><circle cx="256" cy="256" r="214" fill="none" stroke="#2A2012" stroke-width="7" opacity=".22"/><g fill="none" stroke="#2A2012" stroke-width="33" stroke-linecap="round" stroke-linejoin="round"><path d="M 178.8 179.4 L 282.1 179.4"/><path d="M 178.8 179.4 L 178.8 264.7"/><path d="M 178.8 261.4 C 264.1 246.7 301.8 281.1 298.5 318.8 C 295.2 356.6 260.8 381.2 221.4 381.2 C 193.6 381.2 175.5 369.7 164 353.3"/><path d="M 318 222 L 392 130"/><path d="M 352 130 L 394 130 L 394 172"/></g></svg><span>Пять лет спустя<small>финансовый симулятор</small></span></a>
+</header>
+
+<main class="main"><div class="col">
+  <div class="hud" aria-label="Месяц 404 из 60"><div class="hud-m">Месяц <b id="month">404</b> / 60</div><div class="hud-track"><i></i></div><span class="hud-chip">вне игры</span></div>
+
+  <div class="stage card" id="stage">
+    <!-- шаг 1: событие -->
+    <section class="step in" id="s-event">
+      <div class="kick ev"><span></span>Событие месяца · ошибка 404</div>
+      <h1>Вы свернули не туда</h1>
+      <p class="lead">Ссылка привела в месяц, которого нет в календаре: в партии всего 60 месяцев. Страницы по этому адресу нет.</p>
+      <div class="choices">
+        <a class="choice prime" data-home href="/five-years-later/"><span class="k">1</span><span class="t">Вернуться на главную<small>Там 61 сценарий и все разделы</small></span><span class="fx p">+ спокойствие</span></a>
+        <a class="choice" id="random" href="/five-years-later/"><span class="k">2</span><span class="t">Сыграть случайный сценарий<small>Как бросок кубика на главном экране</small></span><span class="fx q">риск ?</span></a>
+        <button class="choice" id="wait"><span class="k">3</span><span class="t">Остаться и подождать<small>Вдруг страница появится</small></span><span class="fx n">− силы</span></button>
+      </div>
+      <div class="keys">Можно нажать 1, 2 или 3 на клавиатуре — как в игре</div>
+    </section>
+
+    <!-- шаг 2: разбор хода -->
+    <section class="step" id="s-review" hidden>
+      <div class="kick rv"><span></span>Разбор хода</div>
+      <h1 id="rv-h">Вы подождали. Страница не появилась</h1>
+      <p class="lead">Как в разборе партии: ваш выбор и путь, который был рядом.</p>
+      <div class="cmp">
+        <div class="side bad">
+          <div class="lab">Ваш выбор</div>
+          <h3>Подождать</h3>
+          <div class="mini"><svg viewBox="0 0 200 56" preserveAspectRatio="none"><path class="ln" style="--len:230" d="M0 14 C40 14 70 16 100 22 S160 46 200 50" vector-effect="non-scaling-stroke"/></svg></div>
+          <div class="figs"><div><b>0</b><span>страниц</span></div><div><b id="rv-n">0</b><span id="rv-u">месяцев</span></div></div>
+        </div>
+        <div class="side good">
+          <div class="lab">Если бы выбрали иначе</div>
+          <h3>Вернуться на главную</h3>
+          <div class="mini"><svg viewBox="0 0 200 56" preserveAspectRatio="none"><path class="ln" style="--len:230" d="M0 50 C40 47 60 40 90 34 S150 14 200 6" vector-effect="non-scaling-stroke"/></svg></div>
+          <div class="figs"><div><b>61</b><span>сценарий</span></div><div><b>60</b><span>месяцев</span></div></div>
+        </div>
+      </div>
+      <div class="acts">
+        <a class="btn btn-p" data-home href="/five-years-later/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Выбрать иначе</a>
+        <button class="btn btn-g" id="again">Ждать ещё</button>
+      </div>
+    </section>
+  </div>
+<!-- награды: шуточные карточки знаний, собираются вручную -->
+<div class="rewards" id="rewards"></div>
+</div></main>
+
+
+
+<script>
+(function () {
+  // Корень игры: на GitHub Pages это /<репозиторий>/, на своём домене — /
+  var seg = location.pathname.split('/')[1];
+  var ROOT = /\.github\.io$/.test(location.hostname) && /^[A-Za-z0-9._-]+$/.test(seg || '') ? '/' + seg + '/' : '/';
+  document.querySelectorAll('[data-home]').forEach(function (a) { a.setAttribute('href', ROOT); });
+  // Случайный сценарий уровня «Начало»: диплинк, который игра уже понимает
+  var FIRST = ['l1-first-salary', 'l1-student', 'l1-shared-flat', 'l1-new-city', 'l1-first-savings', 'l1-parents-home', 'l1-first-car',
+    'l1-first-job-intern', 'l1-roommates', 'l1-gadget-debt', 'l1-after-service', 'l1-freelance-start', 'l1-pet', 'l1-parents-help', 'l1-shift-work'];
+  var pick = FIRST[Math.floor(Math.random() * FIRST.length)];
+  document.getElementById('random').setAttribute('href', ROOT + '?WebAppStartParam=sc_' + pick.replace(/-/g, '_'));
+
+  var stage = document.getElementById('stage');
+  var ev = document.getElementById('s-event'), rv = document.getElementById('s-review');
+  var month = document.getElementById('month');
+  var WAITS = 147; // столько раз нужно нажать «Ждать ещё» ради второй карточки
+  var m = 404, rt = [];
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('.choice'); if (!b) return;
+    b.classList.add('picked'); setTimeout(function () { b.classList.remove('picked'); }, 600);
+  });
+
+  // смена шага с плавной высотой карточки
+  function swap(from, to) {
+    var h0 = stage.offsetHeight;
+    stage.style.height = h0 + 'px';
+    from.classList.remove('in'); from.classList.add('out');
+    setTimeout(function () {
+      from.hidden = true; from.classList.remove('out');
+      to.hidden = false; to.classList.remove('in');
+      stage.style.height = 'auto';
+      var h1 = stage.offsetHeight;
+      stage.style.height = h0 + 'px';
+      void stage.offsetHeight;
+      stage.style.height = h1 + 'px';
+      to.classList.add('in');
+      setTimeout(function () { stage.style.height = 'auto'; }, 520);
+    }, 210);
+  }
+  function tick() {
+    m++; month.textContent = m;
+    month.classList.remove('tick'); void month.offsetWidth; month.classList.add('tick');
+  }
+  // разбор: сколько месяцев ушло на ожидание
+  function plural(n, a, b, c) { var d = n % 10, h = n % 100; return d === 1 && h !== 11 ? a : d >= 2 && d <= 4 && (h < 12 || h > 14) ? b : c; }
+  function paintReview() {
+    var n = m - 404;
+    document.getElementById('rv-h').textContent = n === 0 ? 'Вы подождали. Страница не появилась'
+      : n === 1 ? 'Прошёл месяц. Страница так и не появилась'
+      : 'Прошло ' + n + ' ' + plural(n, 'месяц', 'месяца', 'месяцев') + '. Страница так и не появилась';
+    document.getElementById('rv-n').textContent = n ? '−' + n : '0';
+    document.getElementById('rv-u').textContent = plural(n, 'месяц', 'месяца', 'месяцев');
+  }
+  function later(fn, ms) { rt.push(setTimeout(fn, ms)); }
+
+  // «Остаться и подождать» только открывает разбор: месяц не прибавляется
+  document.getElementById('wait').onclick = function () {
+    paintReview();
+    swap(ev, rv);
+    if (!R404.offered()) later(function () { R404.offer(); }, 1500);
+  };
+  // «Ждать ещё» тратит месяц
+  document.getElementById('again').onclick = function () {
+    tick(); paintReview();
+    rv.classList.remove('in'); void rv.offsetWidth; rv.classList.add('in');
+    if (m - 404 >= WAITS && !R147.offered()) later(function () { R147.offer(); }, 700);
+  };
+  // карточку нужно забрать самому: нажатие переворачивает её и кладёт в коллекцию
+  var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var box = document.getElementById('rewards');
+  var KEY = 'five-years.easter-cards', KNOWN = ['err-404', 'time-147'];
+  function owned() {
+    try {
+      var v = JSON.parse(localStorage.getItem(KEY) || '[]');
+      return Array.isArray(v) ? v.filter(function (x) { return KNOWN.indexOf(x) >= 0; }) : [];
+    } catch (e) { return []; }
+  }
+  function keep(id) {
+    var v = owned(); if (v.indexOf(id) < 0) v.push(id);
+    try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {}
+  }
+  var TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+  var CROSS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  function makeReward(c) {
+    var el = document.createElement('div');
+    el.className = 'reward';
+    el.innerHTML =
+      '<button class="kc" type="button" aria-label="Забрать карточку знаний"><span class="kc-in">' +
+        '<span class="kc-f kc-cover" aria-hidden="true"><small>карточка</small><span class="kc-q">?</span><small>знаний</small></span>' +
+        '<span class="kc-f kc-face" aria-hidden="true"><small>карточка</small><span class="kc-num' + (c.num.length > 3 ? ' long' : '') + '">' + c.num + '</span><small>' + c.foot + '</small></span>' +
+      '</span><span class="kc-ok" aria-hidden="true">' + TICK + '</span></button>' +
+      '<div class="rw-tx" role="status" aria-live="polite"><div class="rw-k"></div><div class="rw-t"></div><div class="rw-p"></div></div>' +
+      '<button class="rw-x" aria-label="Скрыть">' + CROSS + '</button>';
+    box.appendChild(el);
+    var kc = el.querySelector('.kc'), tx = el.querySelector('.rw-tx');
+    var k = el.querySelector('.rw-k'), t = el.querySelector('.rw-t'), p = el.querySelector('.rw-p');
+    var offered = false;
+    function text(a, b, d) { k.textContent = a; t.textContent = b; p.textContent = d; }
+    function closed() { text(c.hintK, 'Карточка знаний', 'Нажмите на карточку, чтобы забрать её.'); }
+    function burst() {
+      if (calm) return;
+      var ring = document.createElement('i'); ring.className = 'kc-ring'; kc.appendChild(ring);
+      for (var i = 0; i < 10; i++) {
+        var s = document.createElement('i');
+        s.className = 'spark' + (i % 3 === 0 ? ' g' : '');
+        s.style.setProperty('--a', (i * 36 + Math.random() * 14) + 'deg');
+        s.style.setProperty('--r', (50 + Math.random() * 26) + 'px');
+        s.style.animationDelay = (Math.random() * 90) + 'ms';
+        kc.appendChild(s);
+      }
+      var plus = document.createElement('b'); plus.className = 'plus'; plus.textContent = '+1 карточка';
+      kc.appendChild(plus);
+      setTimeout(function () { kc.querySelectorAll('.spark,.plus,.kc-ring').forEach(function (n) { n.remove(); }); }, 1500);
+    }
+    kc.onclick = function () {
+      if (el.classList.contains('got') || !el.classList.contains('on')) return;
+      el.classList.add('shown', 'got');
+      keep(c.id);
+      kc.setAttribute('aria-label', 'Карточка знаний «' + c.title + '» получена');
+      burst();
+      tx.classList.add('swap');
+      setTimeout(function () { text('Получена карточка знаний', c.title, c.text); tx.classList.remove('swap'); }, 380);
+    };
+    el.querySelector('.rw-x').onclick = function () { el.classList.remove('on', 'shown'); };
+    closed();
+    return {
+      offered: function () { return offered; },
+      offer: function () {
+        offered = true;
+        if (owned().indexOf(c.id) >= 0) {
+          el.classList.add('got');
+          kc.setAttribute('aria-label', 'Карточка знаний «' + c.title + '» уже у вас');
+          text('Уже в вашей коллекции', c.title, c.text);
+        }
+        el.classList.add('on');
+        setTimeout(function () { el.classList.add('shown'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 650);
+      },
+      reset: function () { offered = false; el.classList.remove('on', 'shown', 'got'); kc.setAttribute('aria-label', 'Забрать карточку знаний'); closed(); }
+    };
+  }
+  var R404 = makeReward({
+    id: 'err-404',
+    num: '404', foot: 'вне коллекции', hintK: 'Что-то нашлось', title: 'Ошибка 404',
+    text: 'Так сайт отвечает, когда по адресу ничего нет. Как перевод по неверным реквизитам: перед отправкой проверьте адрес.'
+  });
+  var R147 = makeReward({
+    id: 'time-147',
+    num: '147', foot: 'ценой времени', hintK: 'Вы дождались', title: 'Забрал карточку, но какой ценой? Ценой времени',
+    text: '147 месяцев ожидания — больше 12 лет. Деньги можно заработать снова, а потраченное время не вернуть.'
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (rv.hidden && (e.key === '1' || e.key === '2' || e.key === '3')) {
+      document.querySelectorAll('#s-event .choice')[+e.key - 1].click();
+    }
+  });
+
+})();
+</script>
+</body>
+</html>

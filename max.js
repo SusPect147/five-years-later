@@ -100,22 +100,31 @@
    * ---------------------------------------------------------------- */
 
   var board = readJSON(CACHE_KEY, []);
+  // Пока первый ответ сервера не пришёл и кэша нет, рейтинг показывает скелетон
+  var boardFetched = false;
 
   /* Один запрос — вся таблица: соревнование и четыре уровня, в каждом
      у игрока одна строка с лучшим результатом. */
   function refreshBoard() {
     return post({ action: 'leaderboard', limit: 50 }).then(function (r) {
-      if (!r || !r.ok || !r.rows) return board;
-      board = r.rows;
-      writeJSON(CACHE_KEY, board);
+      boardFetched = true;
+      if (r && r.ok && r.rows) {
+        board = r.rows;
+        writeJSON(CACHE_KEY, board);
+      }
       if (B.onBoard) B.onBoard();
       return board;
-    }).catch(function () { return board; });
+    }).catch(function () {
+      boardFetched = true;
+      if (B.onBoard) B.onBoard();   // убрать скелетон: покажем то, что есть
+      return board;
+    });
   }
 
   var serverSource = {
     kind: 'server',
     list: function () { return board.slice(); },
+    pending: function () { return !boardFetched && !board.length; },
     add: function (entry) {
       // Показываем результат сразу, не дожидаясь ответа сервера: он тот же,
       // если игра не подделана. В таблице он закрепится после проверки.

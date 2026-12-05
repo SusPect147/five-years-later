@@ -6600,9 +6600,80 @@ html[data-theme="light"]:not([data-skin]) .sg-pill{color:#fff}
 /* Плашка «Выбран сценарий» прячется, пока видна кнопка «Играть» в карточке */
 .menu-cta{transition:opacity .25s var(--ease),transform .3s var(--ease-out)}
 .menu-cta.cta-away{opacity:0;transform:translateY(24px);pointer-events:none}
+html[data-skin] .menu-cta.cta-away{opacity:0 !important;transform:translateY(24px) !important;pointer-events:none !important}
 /* Название в плашке переносится на вторую строку вместо «…» */
 .cta-name{white-space:normal !important;text-overflow:clip !important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}
 @media (prefers-reduced-motion:reduce){ .menu-cta{transition:none} }
+
+/* ---------- Разделы в шапке на компьютере и планшете ----------
+   Те же пять разделов, что в нижней панели телефона. Выделение — стеклянная
+   линза, переезжает к новому разделу с лёгким перелётом. */
+.app-tabs{display:none}
+@media (min-width:721px){
+  .app-tabs{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));flex:0 1 auto;margin:0 auto;padding:4px;
+    border-radius:99px;background:var(--field);box-shadow:inset 0 0 0 .5px var(--line)}
+  .at-item{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 14px;
+    border:0;border-radius:99px;background:none;color:var(--txt-3);font-size:13.5px;font-weight:600;white-space:nowrap;
+    transition:color .2s var(--ease),transform .3s cubic-bezier(.34,1.56,.64,1)}
+  .at-item .ic svg{width:16px;height:16px}
+  .at-item.on{color:var(--txt)}
+  .at-item.on .ic{color:var(--acc)}
+  .at-item:active{transform:scale(.94)}
+  .at-lens{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc((100% - 8px) / 5);border-radius:99px;
+    background:light-dark(#fff,rgba(255,255,255,.13));
+    box-shadow:inset 0 1px 0 var(--lg-lens-rim,rgba(255,255,255,.3)),inset 0 0 0 .5px var(--lg-rim-low,rgba(255,255,255,.1)),0 2px 8px rgba(0,0,0,.12);
+    backdrop-filter:blur(6px) saturate(180%);-webkit-backdrop-filter:blur(6px) saturate(180%);
+    transform:translateX(calc(var(--i,0) * 100%));transition:transform .55s cubic-bezier(.34,1.56,.64,1),opacity .2s}
+  .app-tabs.no-lens .at-lens{opacity:0}
+  /* «Справка» вела в карточки знаний — теперь это раздел «Знания» */
+  .app-nav .nav-help{display:none !important}
+}
+@media (hover:hover) and (pointer:fine) and (min-width:721px){ .at-item:hover{color:var(--txt)} }
+@media (min-width:721px) and (max-width:1100px){ .appbar .brand-text{display:none} .appbar .brand{padding-right:6px} }
+@media (min-width:721px) and (max-width:880px){ .at-item{padding:0 10px;font-size:12.5px} .at-item .ic{display:none} }
+@media (prefers-reduced-motion:reduce){ .at-lens,.at-item{transition:none} }
+html[data-skin] .app-tabs{border-radius:var(--t-r-m,12px);background:rgba(var(--t-fg-rgb),.04);box-shadow:inset 0 0 0 1px var(--t-line)}
+html[data-skin] .at-item,html[data-skin] .at-lens{border-radius:calc(var(--t-r-m,12px) - 3px)}
+html[data-skin] .at-lens{background:var(--t-raise);box-shadow:inset 0 0 0 1px var(--t-line-2)}
+html[data-skin] .at-item.on .ic{color:var(--t-warm)}
+
+/* ---------- Главный экран на компьютере: левый и правый блоки одной высоты ---------- */
+@media (min-width:861px){
+  .hero3{align-items:stretch}
+  .hero3 > .bc{display:flex;flex-direction:column}
+  .hero3 > .bc > .bc-nav{margin-top:auto;padding-top:14px}
+  .hero3 > .h3-side > :last-child{flex:1}
+}
+.bc-figs{display:none}
+@media (min-width:861px){
+  .bc-figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+  .bc-fig{display:flex;flex-direction:column;gap:3px;min-width:0;padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--s-3) 70%,transparent)}
+  .bc-fig b{font-size:19px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bc-fig span{font-size:12px;font-weight:600;color:var(--txt-3)}
+  .bc-fig:first-child b{color:var(--pos)}
+}
+html[data-skin] .bc-fig{border-radius:var(--t-r-m,12px);background:rgba(var(--t-fg-rgb),.04);box-shadow:inset 0 0 0 1px var(--t-line)}
+html[data-skin] .bc-fig b{font-family:var(--t-num-font,inherit)}
+
+/* ---------- Скелетон: серые полоски с бликом, пока сервер не ответил ---------- */
+.skel{display:inline-block;vertical-align:middle;height:.72em;min-height:10px;width:60%;border-radius:99px;
+  background:linear-gradient(90deg,var(--s-3) 30%,color-mix(in srgb,var(--s-3) 82%,var(--txt)) 50%,var(--s-3) 70%) 0 0/250% 100%;
+  animation:skel-sheen 1.5s var(--d,0ms) ease-in-out infinite}
+@keyframes skel-sheen{from{background-position:120% 0}to{background-position:-30% 0}}
+.sk-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sk-num{width:18px;height:14px;margin-left:6px}
+.sk-big{height:.8em;width:1.6em;border-radius:8px}
+.sk-link{height:12px}
+.lead-skel .sk-row{box-shadow:none}
+.lead-skel .sk-row .skel{height:12px;animation-delay:var(--d,0ms)}
+.sk-who{display:flex;align-items:center;gap:10px;min-width:0}
+.lead-skel .sk-ava{flex:none;width:32px;height:32px;border-radius:50%}
+.sk-lines{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.lead-skel .sk-sm{height:9px}
+.lead-skel{animation:sk-in .4s ease both}
+@keyframes sk-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){ .skel{animation:none} }
+html[data-skin] .skel{border-radius:var(--t-r-s,4px);background:linear-gradient(90deg,rgba(var(--t-fg-rgb),.06) 30%,rgba(var(--t-fg-rgb),.14) 50%,rgba(var(--t-fg-rgb),.06) 70%) 0 0/250% 100%}
 
 /* @@V4-END@@ */
 </style>

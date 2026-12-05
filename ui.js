@@ -1298,6 +1298,8 @@
       use: function (src) { if (src && src.list && src.add) source = src; },
       me: me,
       setName: setName,
+      /** Таблица ещё грузится с сервера и показать нечего — нужен скелетон. */
+      pending: function () { return !!(source.pending && source.pending()); },
       submit: function (entry) { return source.add(entry); },
       rename: function (id, name) { return source.rename(id, name); },
       clear: function () { source.clear(); },
@@ -1328,6 +1330,22 @@
       }
     };
   })();
+
+  /*
+   *  СКЕЛЕТОН
+   *
+   *  Пока сервер не ответил, на месте данных — серые полоски с мягким
+   *  бликом той же формы, что будущий текст. Так экран не прыгает, когда
+   *  данные приходят, и не врёт пустым состоянием («никто не играл»).
+   */
+  function skel(width, cls) {
+    var s = el('i', 'skel' + (cls ? ' ' + cls : ''));
+    s.setAttribute('aria-hidden', 'true');
+    if (width && s.style) s.style.width = width;
+    return s;
+  }
+  /** Подпись для экранного диктора вместо полосок. */
+  function skelSay(text) { return el('span', 'sk-sr', text); }
 
   /* Состояние игры */
 
@@ -3138,6 +3156,19 @@
     bc.appendChild(goal);
     var chips = el('div', 'bc-chips');
     bc.appendChild(chips);
+    // На компьютере карточка вровень с правой колонкой — в свободном месте
+    // стартовые цифры сценария (на телефоне скрыты)
+    var figs = el('div', 'bc-figs');
+    var FIGS = [['Доход в месяц', 'income'], ['Обязательные траты', 'mandatory'], ['На счёте в начале', 'cash']];
+    var figVals = FIGS.map(function (f) {
+      var box = el('div', 'bc-fig');
+      var v = el('b');
+      box.appendChild(v);
+      box.appendChild(el('span', null, f[0]));
+      figs.appendChild(box);
+      return v;
+    });
+    bc.appendChild(figs);
 
     var nav = el('div', 'bc-nav');
     var prev = el('button', 'bc-arr');
@@ -3233,6 +3264,9 @@
         var played = Store.data.runs.filter(function (r) { return r.scenarioId === sc.id; }).length;
         if (played) chips.appendChild(metaChip('refresh', played + ' ' + plural(played, 'партия', 'партии', 'партий')));
       }
+      var st = sc && sc.start;
+      figs.style.display = st ? '' : 'none';
+      if (st) FIGS.forEach(function (f, n) { figVals[n].textContent = fmt(st[f[1]] || 0); });
       var nStars = sc ? scenarioStars(sc) : 0;
       for (var k = 0; k < starRow.children.length; k++) starRow.children[k].classList.toggle('on', k < nStars);
       starWord.textContent = nStars ? 'сложность: ' + STAR_WORDS[nStars - 1] : '';
@@ -3583,11 +3617,12 @@
     brand.appendChild(bt);
     brand.onclick = function () { if (G.screen !== 'menu' && G.screen !== 'game') renderMenu(); };
     bar.appendChild(brand);
+    bar.appendChild(buildAppTabs());
 
     var nav = el('nav', 'app-nav');
     nav.appendChild(buildThemeBtn('nav-btn theme-btn'));
 
-    var library = el('button', 'nav-btn');
+    var library = el('button', 'nav-btn nav-help');
     library.appendChild(icon('help'));
     library.appendChild(el('span', null, 'Справка'));
     library.onclick = function () { MaxBridge.haptic('light'); renderLibrary(); };
@@ -3616,6 +3651,51 @@
 
     bar.appendChild(nav);
     return bar;
+  }
+
+  /*
+   *  РАЗДЕЛЫ В ШАПКЕ (компьютер и планшет)
+   *
+   *  На телефоне разделы — в нижней панели. На широком экране её нет, и
+   *  до рейтинга и наград было не добраться иначе как через профиль.
+   *  Здесь те же пять разделов, что внизу на телефоне, и та же стеклянная
+   *  «линза» выделения. Шапка строится заново на каждом экране, поэтому
+   *  линза стартует с места прошлого раздела и переезжает к новому.
+   */
+  var APP_TAB_OF = { menu: 'menu', library: 'library', leaders: 'leaders', achievements: 'achievements', profile: 'profile', history: 'profile' };
+  var appTabPrev = -1;
+  function buildAppTabs() {
+    var nav = el('nav', 'app-tabs');
+    nav.setAttribute('aria-label', 'Разделы');
+    var lens = el('i', 'at-lens');
+    lens.setAttribute('aria-hidden', 'true');
+    nav.appendChild(lens);
+    var active = APP_TAB_OF[G.screen] || null;
+    var idx = -1;
+    TABS.forEach(function (t, i) {
+      var b = el('button', 'at-item' + (t[0] === active ? ' on' : ''));
+      b.type = 'button';
+      b.appendChild(icon(t[1]));
+      b.appendChild(el('span', null, t[2]));
+      if (t[0] === active) { idx = i; b.setAttribute('aria-current', 'page'); }
+      b.onclick = function () {
+        if (t[0] === active) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+        MaxBridge.haptic('light');
+        TabBar.setActive(t[0]);
+        t[3]();
+        window.scrollTo(0, 0);
+      };
+      nav.appendChild(b);
+    });
+    if (idx < 0) nav.classList.add('no-lens');
+    var from = appTabPrev >= 0 && idx >= 0 ? appTabPrev : idx;
+    function place(n) { if (lens.style && lens.style.setProperty) lens.style.setProperty('--i', String(Math.max(0, n))); }
+    place(from);
+    if (from !== idx && window.requestAnimationFrame) {
+      requestAnimationFrame(function () { requestAnimationFrame(function () { place(idx); }); });
+    }
+    if (idx >= 0) appTabPrev = idx;
+    return nav;
   }
 
   function buildRing(frac) {
@@ -7361,13 +7441,15 @@
     function query(tab) {
       return tab === 'cup' ? { cupOnly: true, perPlayer: true } : { level: +String(tab).slice(1), perPlayer: true };
     }
+    var loading = Leaders.pending();
     var tabs = el('div', 'sc-filters lead-tabs');
     var short = { 1: 'Начало', 2: 'Развитие', 3: 'Испытание', 4: 'Адская' };
     [['cup', 'Соревнование']].concat([1, 2, 3, 4].map(function (l) { return ['l' + l, short[l]]; })).forEach(function (t) {
       var b = el('button', 'sc-filter' + (G.leadersTab === t[0] ? ' on' : ''));
       b.appendChild(el('span', null, t[1]));
       var n = Leaders.list(query(t[0])).length;
-      b.appendChild(el('span', 'scf-num', String(n)));
+      if (loading) b.appendChild(skel(null, 'sk-num'));
+      else b.appendChild(el('span', 'scf-num', String(n)));
       b.onclick = function () { MaxBridge.hapticSelect(); renderLeaders(t[0]); };
       tabs.appendChild(b);
     });
@@ -7378,7 +7460,36 @@
     lq.limit = 50;
     var rows = Leaders.list(lq);
 
-    if (!rows.length) {
+    if (loading) {
+      var sk = el('div', 'leaders lead-skel');
+      sk.setAttribute('aria-busy', 'true');
+      sk.appendChild(skelSay('Загружаем таблицу лидеров'));
+      var skHead = el('div', 'lead-row lead-head');
+      ['#', 'Игрок', 'Балл', 'Капитал', 'Цели', 'Дата'].forEach(function (t, i) {
+        skHead.appendChild(el('span', 'lead-c c' + i, t));
+      });
+      sk.appendChild(skHead);
+      var W = [['62%', '38%'], ['48%', '30%'], ['70%', '44%'], ['55%', '26%'], ['40%', '34%'], ['58%', '40%']];
+      W.forEach(function (wd, i) {
+        var row = el('div', 'lead-row sk-row');
+        row.style.setProperty && row.style.setProperty('--d', (i * 90) + 'ms');
+        var c0 = el('span', 'lead-c c0'); c0.appendChild(skel('18px')); row.appendChild(c0);
+        var c1 = el('span', 'lead-c c1 sk-who');
+        c1.appendChild(skel(null, 'sk-ava'));
+        var nm = el('span', 'sk-lines');
+        nm.appendChild(skel(wd[0]));
+        nm.appendChild(skel(wd[1], 'sk-sm'));
+        c1.appendChild(nm);
+        row.appendChild(c1);
+        ['34px', '64px', '26px', '48px'].forEach(function (cw, k) {
+          var c = el('span', 'lead-c c' + (k + 2));
+          c.appendChild(skel(cw));
+          row.appendChild(c);
+        });
+        sk.appendChild(row);
+      });
+      wrap.appendChild(sk);
+    } else if (!rows.length) {
       var empty = el('div', 'leaders-empty');
       empty.appendChild(icon('flag'));
       var et = el('div', null);
@@ -8691,7 +8802,9 @@
 
     // Ссылка и кнопки
     var linkRow = el('div', 'rf-link');
-    var linkText = el('span', 'rf-url', 'Загружаем вашу ссылку…');
+    var linkText = el('span', 'rf-url');
+    linkText.appendChild(skel('68%', 'sk-link'));
+    linkText.appendChild(skelSay('Загружаем вашу ссылку…'));
     linkRow.appendChild(linkText);
     var copyBtn = el('button', 'rf-copy');
     copyBtn.setAttribute('type', 'button');
@@ -8904,6 +9017,8 @@
     var tRank = tile('—', 'место в таблице');
     var tRuns = tile(String(local.runs), plural(local.runs, 'партия', 'партии', 'партий'));
     var tKnow = tile(local.concepts + '/' + local.conceptsTotal, 'карточек');
+    // Место в таблице знает только сервер: пока ждём — скелетон
+    if (online) { tRank.v.textContent = ''; tRank.v.appendChild(skel('1.6em', 'sk-big')); tRank.v.appendChild(skelSay('загружаем')); }
     card.appendChild(tiles);
     wrap.appendChild(card);
 
@@ -9064,10 +9179,8 @@
       if (data.referral) ref.update(data.referral);
       if (data.player && data.player.name) nameNode.textContent = data.player.name;
       if (st.best != null) tBest.v.textContent = String(Math.max(st.best, local.best || 0));
-      if (st.rank != null) {
-        tRank.v.textContent = String(st.rank);
-        tRank.l.textContent = st.players ? 'место из ' + st.players : 'место в таблице';
-      }
+      tRank.v.textContent = st.rank != null ? String(st.rank) : '—';
+      if (st.rank != null) tRank.l.textContent = st.players ? 'место из ' + st.players : 'место в таблице';
       if (st.runs != null && st.runs > local.runs) {
         tRuns.v.textContent = String(st.runs);
         tRuns.l.textContent = plural(st.runs, 'партия', 'партии', 'партий');
@@ -9077,6 +9190,7 @@
       if (G.screen !== 'profile') return;
       status.className = 'pr-status offline';
       statusText.textContent = 'Нет связи с сервером: показаны данные этого устройства';
+      tRank.v.textContent = '—';
       ref.offline();
       if (window.console && console.warn) console.warn('профиль:', e);
     });
