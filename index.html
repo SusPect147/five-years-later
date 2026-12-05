@@ -6675,6 +6675,11 @@ html[data-skin] .bc-fig b{font-family:var(--t-num-font,inherit)}
 @media (prefers-reduced-motion:reduce){ .skel{animation:none} }
 html[data-skin] .skel{border-radius:var(--t-r-s,4px);background:linear-gradient(90deg,rgba(var(--t-fg-rgb),.06) 30%,rgba(var(--t-fg-rgb),.14) 50%,rgba(var(--t-fg-rgb),.06) 70%) 0 0/250% 100%}
 
+/* Карточки со страницы 404: вне коллекции, тонкая золотая линия как под шапкой */
+.eggs{margin-top:var(--sp-7)}
+.concept.egg{position:relative;overflow:hidden}
+.concept.egg::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--gold,#F5B72E)}
+.egg-tag{flex:none;padding:3px 8px;border-radius:99px;background:var(--s-3);color:var(--txt-3);font-size:11px;font-weight:650;letter-spacing:.02em;font-variant-numeric:tabular-nums}
 /* @@V4-END@@ */
 </style>
 </head>

@@ -199,7 +199,10 @@
   function syncProgress() {
     var S = B.Store;
     var edits = privacyEdits;
-    return post({ action: 'sync', achievements: (S && S.data.achievements) || [] }).then(function (res) {
+    // Карточки со страницы 404 едут вместе с наградами, с приставкой egg-
+    var eggs = (S && S.eggs) ? S.eggs().map(function (id) { return 'egg-' + id; }) : [];
+    var achievements = ((S && S.data.achievements) || []).concat(eggs);
+    return post({ action: 'sync', achievements: achievements }).then(function (res) {
       if (!res || !res.ok) return;
       // Ответ синхронизации мог уйти раньше, чем игрок переключил
       // «Анонимно», а прийти позже. Тогда он старше выбора игрока.

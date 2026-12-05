@@ -1061,6 +1061,32 @@
       ids.forEach(function (id) { if (d.concepts.indexOf(id) === -1) { d.concepts.push(id); changed = true; } });
       if (changed) this.save();
     },
+    /* Шуточные карточки со страницы 404 — вне коллекции из 42 тем.
+       Страница 404 к серверу не обращается и кладёт их в своё хранилище
+       (EGG_KEY), игра забирает их оттуда и отправляет вместе с наградами
+       с приставкой egg-, а карточки с сервера возвращает в это хранилище —
+       тогда и страница 404 на другом устройстве знает, что они уже есть. */
+    EGG_KEY: 'five-years.easter-cards',
+    EGG_IDS: ['err-404', 'time-147'],
+    addEggs: function (ids) {
+      var d = this.data, list = d.eggs || (d.eggs = []), known = this.EGG_IDS, changed = false;
+      (ids || []).forEach(function (id) {
+        if (known.indexOf(id) !== -1 && list.indexOf(id) === -1) { list.push(id); changed = true; }
+      });
+      if (changed) {
+        this.save();
+        var json = JSON.stringify(list);
+        feature(function () { localStorage.setItem(Store.EGG_KEY, json); });
+      }
+      return changed;
+    },
+    /** Собранные карточки 404, включая только что взятые на странице 404. */
+    eggs: function () {
+      var local = feature(function () { return JSON.parse(localStorage.getItem(Store.EGG_KEY) || '[]'); }, []);
+      this.addEggs(Array.isArray(local) ? local : []);
+      var known = this.EGG_IDS;
+      return (this.data.eggs || []).filter(function (id) { return known.indexOf(id) !== -1; });
+    },
     addForecast: function (err) { this.data.forecasts.push(err); this.save(); },
     avgForecastError: function () {
       var f = this.data.forecasts;
@@ -1141,10 +1167,13 @@
         d.runs.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
         for (var i = 0; i < d.runs.length - this.RUN_REPLAYS; i++) { delete d.runs[i].choices; delete d.runs[i].seed; }
       }
-      var got = d.achievements || (d.achievements = []);
+      var got = d.achievements || (d.achievements = []), eggs = [];
       (achievements || []).forEach(function (id) {
-        if (typeof id === 'string' && got.indexOf(id) === -1) { got.push(id); changed = true; }
+        if (typeof id !== 'string') return;
+        if (id.indexOf('egg-') === 0) { eggs.push(id.slice(4)); return; }   // карточки 404, не награды
+        if (got.indexOf(id) === -1) { got.push(id); changed = true; }
       });
+      if (this.addEggs(eggs)) changed = true;
       if (changed) this.save();
       return changed;
     },
@@ -3720,6 +3749,41 @@
 
   /* ЭКРАН: карточки знаний */
 
+  /* Шуточные карточки со страницы 404: в счёт коллекции не идут */
+  var EGG_CARDS = {
+    'err-404': { title: 'Ошибка 404', short: 'Найдена на странице, которой нет',
+      text: 'Так сайт отвечает, когда по адресу ничего нет. Как перевод по неверным реквизитам: перед отправкой проверьте адрес.' },
+    'time-147': { title: 'Ценой времени', short: 'Забрал карточку, но какой ценой?',
+      text: '147 месяцев ожидания — больше 12 лет. Деньги можно заработать снова, а потраченное время не вернуть.' }
+  };
+  function buildEggs(ids) {
+    var box = el('div', 'eggs');
+    box.appendChild(el('div', 'section-label', 'Вне коллекции'));
+    var grid = el('div', 'library-grid');
+    ids.forEach(function (id) {
+      var c = EGG_CARDS[id];
+      if (!c) return;
+      var card = el('div', 'concept known egg tappable');
+      var t = el('div', 'concept-top');
+      t.appendChild(el('div', 'concept-title', c.title));
+      t.appendChild(el('span', 'egg-tag', '404'));
+      card.appendChild(t);
+      card.appendChild(el('div', 'concept-short', c.short));
+      var body = el('div', 'concept-body', c.text);
+      body.style.display = 'none';
+      card.appendChild(body);
+      card.onclick = function () {
+        var open = body.style.display !== 'none';
+        body.style.display = open ? 'none' : 'block';
+        card.classList.toggle('open', !open);
+        MaxBridge.hapticSelect();
+      };
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    return box;
+  }
+
   function renderLibrary(focusId) {
     var focusCard = null;
     G.screen = 'library';
@@ -3786,6 +3850,8 @@
       grid.appendChild(card);
     });
     wrap.appendChild(grid);
+    var eggs = Store.eggs();
+    if (eggs.length) wrap.appendChild(buildEggs(eggs));
     wrap.appendChild(backBtn());
     w.appendChild(wrap);
     addTabbar(w, 'library');
