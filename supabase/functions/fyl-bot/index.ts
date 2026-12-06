@@ -14,7 +14,31 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 const API = 'https://platform-api2.max.ru';
 const TOKEN = Deno.env.get('MAX_BOT_TOKEN') ?? '';
 const HOOK_SECRET = Deno.env.get('FYL_HOOK_SECRET') ?? '';
-const CHANNEL_URL = Deno.env.get('FYL_CHANNEL_URL') ?? 'https://max.ru/se13287255_biz';
+const DEFAULT_CHANNEL_URL = 'https://max.ru/se13287255_biz';
+const CHANNEL_URL_RAW = Deno.env.get('FYL_CHANNEL_URL') ?? '';
+const CHANNEL_URL = normalizeLink(CHANNEL_URL_RAW) ?? DEFAULT_CHANNEL_URL;
+
+/*
+ * MAX принимает в кнопке-ссылке только полный адрес вида https://...
+ * На всё остальное — «max.ru/канал» без https, «@канал», адрес в кавычках
+ * или с пробелом — он отвечает 400 «Must have only http/https links format
+ * in buttons» и не отправляет сообщение целиком. Поэтому адрес из секрета
+ * приводим к нормальному виду, а если не вышло — берём адрес по умолчанию.
+ */
+function normalizeLink(raw: string): string | null {
+  let v = String(raw || '').trim().replace(/^["'<\s]+|["'>\s]+$/g, '');
+  if (!v) return null;
+  if (v.startsWith('@')) v = 'max.ru/' + v.slice(1);
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) v = 'https://' + v.replace(/^\/+/, '');
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (!u.hostname.includes('.')) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
 const CA_PEM_RAW = Deno.env.get('MAX_CA_PEM') ?? '';
 const PUBLIC_URL = (Deno.env.get('SUPABASE_URL') ?? '') + '/functions/v1/fyl-bot';
 
@@ -168,34 +192,57 @@ async function getMe() {
   return me!;
 }
 
-async function sendWelcome(chatId: number | null, userId: number | null) {
-  const bot = await getMe();
-  const buttons = [
-    [{
-      type: 'open_app',
-      text: '▶️ Играть',
-      web_app: bot.username,
-      contact_id: bot.user_id,
-    }],
-    [{
-      type: 'link',
-      text: '📣 Наш канал',
-      url: CHANNEL_URL,
-    }],
-  ];
+function appButton(bot: { user_id?: number; username?: string }) {
+  return [{
+    type: 'open_app',
+    text: '▶️ Играть',
+    web_app: bot.username,
+    contact_id: bot.user_id,
+  }];
+}
 
-  const qs = chatId ? `chat_id=${chatId}` : `user_id=${userId}`;
+function channelButton(url: string) {
+  return [{ type: 'link', text: '📣 Наш канал', url }];
+}
+
+async function postMessage(qs: string, buttons: unknown[][] | null) {
+  const body: Record<string, unknown> = { text: WELCOME, format: 'markdown' };
+  if (buttons && buttons.length) {
+    body.attachments = [{ type: 'inline_keyboard', payload: { buttons } }];
+  }
   const res = await fetch(`${API}/messages?${qs}`, httpOptions({
     method: 'POST',
     headers: { Authorization: TOKEN, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      text: WELCOME,
-      format: 'markdown',
-      attachments: [{ type: 'inline_keyboard', payload: { buttons } }],
-    }),
+    body: JSON.stringify(body),
   }));
-  if (!res.ok) {
-    console.error('send failed', res.status, (await res.text()).slice(0, 300));
+  return { ok: res.ok, status: res.status, text: res.ok ? '' : (await res.text()).slice(0, 300) };
+}
+
+/*
+ * Приглашение обязано дойти, даже если одна из кнопок MAX не понравилась:
+ * иначе /start просто молчит. Пробуем по очереди — обе кнопки, только
+ * «Играть», только канал, голый текст — и пишем в лог, что именно не прошло.
+ */
+async function sendWelcome(chatId: number | null, userId: number | null) {
+  const bot = await getMe();
+  const qs = chatId ? `chat_id=${chatId}` : `user_id=${userId}`;
+
+  const variants: Array<[string, unknown[][] | null]> = [
+    ['обе кнопки', [appButton(bot), channelButton(CHANNEL_URL)]],
+    ['только «Играть»', [appButton(bot)]],
+    ['только канал', [channelButton(DEFAULT_CHANNEL_URL)]],
+    ['без кнопок', null],
+  ];
+
+  for (const [label, buttons] of variants) {
+    const r = await postMessage(qs, buttons);
+    if (r.ok) {
+      if (label !== 'обе кнопки') console.warn('приглашение ушло в урезанном виде:', label);
+      return;
+    }
+    console.error(`send failed (${label})`, r.status, r.text, '| channel:', CHANNEL_URL, '| web_app:', bot.username);
+    // Повторять имеет смысл только при ошибке в содержимом сообщения.
+    if (r.status !== 400) return;
   }
 }
 
@@ -210,6 +257,8 @@ async function sendWelcome(chatId: number | null, userId: number | null) {
 async function setupWebhook() {
   const out: Record<string, unknown> = {
     webhook: PUBLIC_URL,
+    channel_url_secret: CHANNEL_URL_RAW || '(не задан)',
+    channel_url_used: CHANNEL_URL,
     token_set: !!TOKEN,
     secret_set: !!HOOK_SECRET,
     extra_ca_from_secret: extraPem().length,
