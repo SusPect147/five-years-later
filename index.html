@@ -6680,6 +6680,13 @@ html[data-skin] .skel{border-radius:var(--t-r-s,4px);background:linear-gradient(
 .concept.egg{position:relative;overflow:hidden}
 .concept.egg::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--gold,#F5B72E)}
 .egg-tag{flex:none;padding:3px 8px;border-radius:99px;background:var(--s-3);color:var(--txt-3);font-size:11px;font-weight:650;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+/* Шапка на телефоне. «?» открывает тот же экран, что вкладка «Знания»
+   в нижней панели, — на телефоне это дубль, убираем. Освободившееся место
+   отдаём названию: оно в одну строку и видно с 390 px, уже — только значок. */
+@media (max-width:720px){ .appbar .nav-help{display:none} .appbar .brand-name{white-space:nowrap} }
+@media (min-width:390px) and (max-width:420px){ .appbar .brand-text{display:flex} }
+/* В «Терминале» шрифт шире: до 429 px у прогресса остаётся только кольцо */
+@media (max-width:429px){ html[data-skin] .app-profile .ap-meta{display:none} html[data-skin] .app-profile{padding:0 5px} }
 /* @@V4-END@@ */
 </style>
 </head>
