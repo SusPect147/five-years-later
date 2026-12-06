@@ -3020,17 +3020,18 @@
   function heroSteps() {
     var steps = el('ol', 'hero-steps');
     [
-      ['user', 'Выберите жизнь', 'Сценарий задаёт зарплату, расходы и цель.'],
-      ['clock', '60 месяцев решений', 'Каждый выбор меняет деньги, спокойствие и силы.'],
-      ['chart', 'Разбор партии', 'Видно, что было бы при другом ответе.']
+      ['Выберите жизнь', 'Сценарий задаёт зарплату, расходы и цель.'],
+      ['60 месяцев решений', 'Каждый выбор меняет деньги, спокойствие и силы.'],
+      ['Разбор партии', 'Видно, что было бы при другом ответе.']
     ].forEach(function (d, i) {
       var li = el('li', 'hs-step');
-      var n = el('span', 'hs-n');
-      n.appendChild(icon(d[0]));
+      // Номер шага — кружок на линии; порядок и так задаёт список <ol>
+      var n = el('span', 'hs-n', String(i + 1));
+      n.setAttribute('aria-hidden', 'true');
       li.appendChild(n);
       var tx = el('span', 'hs-tx');
-      tx.appendChild(el('b', null, (i + 1) + '. ' + d[1]));
-      tx.appendChild(el('span', null, d[2]));
+      tx.appendChild(el('b', null, d[0]));
+      tx.appendChild(el('span', null, d[1]));
       li.appendChild(tx);
       steps.appendChild(li);
     });
@@ -3277,6 +3278,8 @@
       var list = visibleScenarios();
       var lv = C.levels.filter(function (l) { return l.id === G.level; })[0];
       bc.setAttribute('data-level', String(G.level));
+      var about = document.querySelector('.h3-about');
+      if (about) about.setAttribute('data-level', String(G.level));
       lvName.textContent = lv ? lv.title : '';
       lvb.setAttribute('aria-label', 'Уровень давления: ' + (lv ? lv.title : '') + '. Сменить уровень');
       var i = list.indexOf(sc);
@@ -3474,6 +3477,8 @@
   /** «Как устроена игра» — на телефоне, под карточкой сценария (в CSS). */
   function buildHeroAbout() {
     var box = el('section', 'h3-about');
+    // Кружки шагов — в цвете уровня, как карточка сценария над ними
+    box.setAttribute('data-level', String(G.level));
     box.appendChild(el('div', 'hp-kicker', 'Как устроена игра'));
     box.appendChild(heroSteps());
     return box;
